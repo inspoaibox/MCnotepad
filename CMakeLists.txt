@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MCnotepad VERSION 0.2.10 LANGUAGES C CXX RC)
+project(MCnotepad VERSION 0.3.0 LANGUAGES C CXX RC)
 
 include(CTest)
 
@@ -48,6 +48,26 @@ if(MSVC)
     endforeach()
 endif()
 
+# Scintilla (HPND-style license, third_party/scintilla/License.txt): the
+# editing component of document tabs. Built as a static library; no lexers
+# (MCnotepad colours text with its own lexer through container styling).
+file(GLOB SCINTILLA_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/scintilla/src/*.cxx)
+add_library(scintilla STATIC ${SCINTILLA_SOURCES}
+    third_party/scintilla/win32/PlatWin.cxx
+    third_party/scintilla/win32/ScintillaWin.cxx
+    third_party/scintilla/win32/HanjaDic.cxx
+    third_party/scintilla/win32/ListBox.cxx
+    third_party/scintilla/win32/SurfaceGDI.cxx
+    third_party/scintilla/win32/SurfaceD2D.cxx
+)
+target_include_directories(scintilla PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/scintilla/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/scintilla/src ${CMAKE_CURRENT_SOURCE_DIR}/third_party/scintilla/win32)
+target_compile_definitions(scintilla PRIVATE UNICODE _UNICODE NOMINMAX STATIC_BUILD _CRT_SECURE_NO_DEPRECATE _SCL_SECURE_NO_WARNINGS)
+target_link_libraries(scintilla PUBLIC imm32 ole32 oleaut32 uuid gdi32 user32 msimg32)
+if(MSVC)
+    target_compile_options(scintilla PRIVATE /W0 /utf-8 /EHsc)
+endif()
+
 add_executable(MCnotepad WIN32
     src/main.cpp
     resources/app.rc
@@ -73,7 +93,7 @@ target_sources(MCnotepad PRIVATE ${MCNOTEPAD_PARTS})
 set_source_files_properties(${MCNOTEPAD_PARTS} PROPERTIES HEADER_FILE_ONLY TRUE)
 
 target_compile_definitions(MCnotepad PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(MCnotepad PRIVATE comctl32 comdlg32 shlwapi advapi32 dwmapi uxtheme crypt32 cpp-pinyin::cpp-pinyin OpenCC::OpenCC faker-cxx duktape)
+target_link_libraries(MCnotepad PRIVATE comctl32 comdlg32 shlwapi advapi32 dwmapi uxtheme crypt32 cpp-pinyin::cpp-pinyin OpenCC::OpenCC faker-cxx duktape scintilla)
 
 target_include_directories(MCnotepad PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/resources
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2/include)

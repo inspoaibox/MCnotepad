@@ -346,12 +346,18 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         case kIdViewWhitespace:
             g_app.showWhitespace = !g_app.showWhitespace;
             g_app.stateDirty = true;
-            for (const TabDocument& document : g_app.documents) InvalidateRect(document.editor, nullptr, FALSE);
+            for (const TabDocument& document : g_app.documents) {
+                if (IsScintillaEditor(document.editor)) ApplyScintillaStyles(document.editor);
+                InvalidateRect(document.editor, nullptr, FALSE);
+            }
             break;
         case kIdViewIndentGuides:
             g_app.showIndentGuides = !g_app.showIndentGuides;
             g_app.stateDirty = true;
-            for (const TabDocument& document : g_app.documents) InvalidateRect(document.editor, nullptr, FALSE);
+            for (const TabDocument& document : g_app.documents) {
+                if (IsScintillaEditor(document.editor)) ApplyScintillaStyles(document.editor);
+                InvalidateRect(document.editor, nullptr, FALSE);
+            }
             break;
         case kIdViewFoldCurrent:
             FoldCurrentBlock();
@@ -452,6 +458,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         RECT client{};
         GetClientRect(window, &client);
         FillRect(dc, &client, g_app.windowBrush);
+        if (!IsRectEmpty(&g_app.editorInset)) FillRect(dc, &g_app.editorInset, g_app.editorBrush);
         return 1;
     }
     case WM_CTLCOLOREDIT: {
@@ -483,6 +490,40 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     }
     case WM_NOTIFY: {
         const NMHDR* header = reinterpret_cast<const NMHDR*>(lParam);
+        if (header != nullptr && IsScintillaEditor(header->hwndFrom)) {
+            const auto* notification = reinterpret_cast<const SCNotification*>(lParam);
+            HWND editor = header->hwndFrom;
+            SciEditor* state = SciFind(editor);
+            switch (header->code) {
+            case SCN_STYLENEEDED:
+                SciStyleNeeded(editor, notification->position);
+                return 0;
+            case SCN_MODIFIED:
+                if ((notification->modificationType & SC_MOD_INSERTTEXT) != 0 && notification->length > 0 &&
+                    notification->length <= 4096 && state && state->pendingInserts.size() < 64) {
+                    state->pendingInserts.emplace_back(notification->position, notification->length);
+                }
+                return 0;
+            case SCN_MARGINCLICK:
+                SciMarginClick(editor, notification->position, notification->margin);
+                return 0;
+            case SCN_UPDATEUI:
+                // RichEdit's EN_VSCROLL and EN_SELCHANGE, when the event mask asks for them.
+                if (state && (notification->updated & SC_UPDATE_V_SCROLL) != 0 && (state->eventMask & ENM_SCROLL) != 0) {
+                    SendMessageW(window, WM_COMMAND, MAKEWPARAM(0, EN_VSCROLL), reinterpret_cast<LPARAM>(editor));
+                }
+                if (state && (notification->updated & (SC_UPDATE_SELECTION | SC_UPDATE_CONTENT)) != 0 &&
+                    (state->eventMask & ENM_SELCHANGE) != 0) {
+                    SELCHANGE change{};
+                    change.nmhdr = NMHDR{editor, 0, EN_SELCHANGE};
+                    SciGetSelectionU16(editor, change.chrg.cpMin, change.chrg.cpMax);
+                    SendMessageW(window, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&change));
+                }
+                return 0;
+            default:
+                break;
+            }
+        }
         if (header != nullptr && header->code == EN_SELCHANGE) {
             UpdateStatusBar();
             ToolboxOnSelectionChanged();
@@ -939,6 +980,61 @@ int RunSelfTests() {
             DestroyWindow(edit);
         }
     }
+    // Scintilla document editors answer the RichEdit messages the program
+    // uses in UTF-16 positions with '\r' line breaks (00a_scintilla_editor.cpp).
+    {
+        HWND host = CreateWindowExW(0, L"STATIC", nullptr, WS_POPUP, 0, 0, 400, 300, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        HWND sci = host ? CreateScintillaEditor(host, GetModuleHandleW(nullptr)) : nullptr;
+        failures += expect(sci != nullptr && IsScintillaEditor(sci));
+        if (sci) {
+            const WNDPROC previous = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(sci, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Guarded<EditorProc>)));
+            g_editorProcs[sci] = previous;
+            MoveWindow(sci, 0, 0, 400, 300, FALSE);
+            const std::wstring source = L"第一行 line\r\n第二行 \U0001F600 end\nthird";
+            const std::wstring stored = L"第一行 line\r第二行 \U0001F600 end\rthird";  // one '\r' per break
+            SetWindowTextW(sci, source.c_str());
+            failures += expect(GetEditorRawText(sci) == stored);
+            failures += expect(EditorTextLength(sci) == static_cast<LONG>(stored.size()));
+            failures += expect(GetWindowTextLengthW(sci) == static_cast<int>(stored.size()) + 2);  // CR LF like RichEdit
+            failures += expect(GetWindowTextValue(sci) == L"第一行 line\r\n第二行 \U0001F600 end\r\nthird");
+            const LONG secondLine = static_cast<LONG>(stored.find(L'\r')) + 1;
+            failures += expect(SendMessageW(sci, EM_LINEINDEX, 1, 0) == secondLine);
+            const LONG emoji = static_cast<LONG>(stored.find(L"\U0001F600"));
+            failures += expect(SendMessageW(sci, EM_EXLINEFROMCHAR, 0, emoji) == 1);
+            failures += expect(SendMessageW(sci, EM_GETLINECOUNT, 0, 0) == 3);
+            failures += expect(EditorTextRange(sci, emoji - 1, emoji + 3) == L" \U0001F600 ");
+            SendMessageW(sci, EM_SETSEL, emoji + 2, emoji);  // made backwards over the surrogate pair
+            CHARRANGE range{};
+            SendMessageW(sci, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&range));
+            failures += expect(range.cpMin == emoji && range.cpMax == emoji + 2 && CaptureSelection(sci).caretAtStart);
+            FINDTEXTEXW find{{0, -1}, L"END", {}};
+            failures += expect(SendMessageW(sci, EM_FINDTEXTEXW, FR_DOWN, reinterpret_cast<LPARAM>(&find)) == static_cast<LONG>(stored.find(L"end")) &&
+                find.chrgText.cpMax == find.chrgText.cpMin + 3);
+            FINDTEXTEXW back{{static_cast<LONG>(stored.size()), 0}, L"行", {}};
+            failures += expect(SendMessageW(sci, EM_FINDTEXTEXW, 0, reinterpret_cast<LPARAM>(&back)) == static_cast<LONG>(stored.rfind(L"行")));
+            SendMessageW(sci, EM_SETSEL, emoji, emoji + 2);
+            SendMessageW(sci, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L"笑\n"));
+            failures += expect(GetEditorRawText(sci) == L"第一行 line\r第二行 笑\r end\rthird");
+            SendMessageW(sci, EM_UNDO, 0, 0);
+            failures += expect(GetEditorRawText(sci) == stored);
+            failures += expect(SciEncodeUtf8(sci, 1, false) == WideToUtf8(L"第一行 line\n第二行 \U0001F600 end\nthird"));
+            SendMessageW(sci, EM_SETMODIFY, FALSE, 0);
+            failures += expect(SendMessageW(sci, EM_GETMODIFY, 0, 0) == 0);
+            DestroyWindow(sci);
+        }
+        if (host) DestroyWindow(host);
+        // Large UTF-8 files are read as bytes, line breaks made '\r'.
+        const fs::path file = fs::temp_directory_path() / L"mcnotepad-selftest-utf8.txt";
+        { std::ofstream out(file, std::ios::binary); out << "\xEF\xBB\xBF" << "a\nb\r\nc"; }
+        std::vector<char> bytes;
+        int encoding = -1, lineEnding = -1;
+        failures += expect(SciReadUtf8File(file, bytes, encoding, lineEnding) && std::string(bytes.begin(), bytes.end()) == "a\rb\rc" &&
+            encoding == 1 && lineEnding == 1);
+        { std::ofstream out(file, std::ios::binary); out << "\xC4\xE3\xBA\xC3"; }  // GBK, not UTF-8
+        failures += expect(!SciReadUtf8File(file, bytes, encoding, lineEnding));
+        std::error_code removeError;
+        fs::remove(file, removeError);
+    }
     // Large insertions go through EM_STREAMIN (EM_REPLACESEL takes minutes
     // at 20 MB) and must still behave like it: replace the selection, keep the
     // text exactly, and undo in one step.
@@ -1102,6 +1198,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int showCo
         ShowWindow(window, showCommand);
     }
     UpdateWindow(window);
+    // The session was restored before the window was visible: colour and
+    // preview the active tab now that they can be shown.
+    if (TabDocument* active = ActiveDocument()) SyntaxColorVisible(*active);
+    UpdatePreviewForActiveTab();
     UpdateTrayIcon();
     if (g_app.toolboxVisible) ToggleToolbox(true);
     OpenCommandLineFiles();

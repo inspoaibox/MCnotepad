@@ -1075,6 +1075,23 @@ void ReloadDocumentFromDisk(int index) {
     std::wstring text;
     int encoding = 0;
     int lineEnding = 0;
+    CHARRANGE kept{};
+    SendMessageW(document.editor, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&kept));
+    if (LoadDocumentBytes(document, document.path, false, &encoding, &lineEnding)) {
+        document.encoding = encoding;
+        document.lineEnding = lineEnding;
+        document.modified = false;
+        document.fileTimestamp = FileTimestamp(document.path);
+        MarkRecoveryDirty(index);
+        const LONG length = EditorTextLength(document.editor);
+        kept.cpMin = std::min(kept.cpMin, length);
+        kept.cpMax = std::min(kept.cpMax, length);
+        SendMessageW(document.editor, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&kept));
+        UpdateTabTitle(index);
+        UpdateStatusBar();
+        RefreshGutter();
+        return;
+    }
     if (!ReadTextFile(document.path, text, &encoding, &lineEnding)) {
         MessageBoxW(g_app.window, L"重新加载失败，请检查文件权限。", kWindowTitle, MB_ICONERROR);
         return;

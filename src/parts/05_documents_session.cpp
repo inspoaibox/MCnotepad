@@ -45,16 +45,20 @@ void LayoutChildren(HWND window) {
     HWND activeEditor = (g_app.activeIndex >= 0 && g_app.activeIndex < static_cast<int>(g_app.documents.size()))
         ? g_app.documents[static_cast<size_t>(g_app.activeIndex)].editor : nullptr;
     g_app.gutterWidth = GutterWidthFor(activeEditor);
-    const int gutterWidth = g_app.showLineNumbers ? g_app.gutterWidth : 0;
+    const bool scintilla = IsScintillaEditor(activeEditor) || (activeEditor == nullptr);
+    const int gutterWidth = g_app.showLineNumbers && !scintilla ? g_app.gutterWidth : 0;
 
     if (g_app.menuBar) MoveWindow(g_app.menuBar, 0, 0, width, menuHeight, TRUE);
     if (g_app.toolbar) MoveWindow(g_app.toolbar, 0, menuHeight, width, toolbarHeight, TRUE);
     if (g_app.tabs) MoveWindow(g_app.tabs, 0, tabY, width, tabHeight, TRUE);
     if (g_app.gutter) {
         MoveWindow(g_app.gutter, 0, contentY, gutterWidth, contentHeight, TRUE);
-        ShowWindow(g_app.gutter, g_app.showLineNumbers ? SW_SHOW : SW_HIDE);
+        ShowWindow(g_app.gutter, g_app.showLineNumbers && !scintilla ? SW_SHOW : SW_HIDE);
     }
-    g_app.editorRect = RECT{gutterWidth, contentY, gutterWidth + std::max(0, editorWidth - gutterWidth), contentY + contentHeight};
+    const int inset = scintilla ? std::min(Scale(g_app.topSpacingPixels), std::max(0, contentHeight - Scale(40))) : 0;
+    g_app.editorRect = RECT{gutterWidth, contentY + inset, gutterWidth + std::max(0, editorWidth - gutterWidth), contentY + contentHeight};
+    g_app.editorInset = RECT{gutterWidth, contentY, g_app.editorRect.right, contentY + inset};
+    if (inset > 0) InvalidateRect(window, &g_app.editorInset, TRUE);
     PositionEditor(activeEditor);
     MoveWindow(g_app.statusBar, 0, std::max(0, height - statusHeight), width, statusHeight, TRUE);
     UpdateStatusBar();
@@ -121,7 +125,13 @@ struct RecoveryWriter {
     std::mutex mutex;
     std::condition_variable wake;
     std::condition_variable idle;
-    std::deque<std::pair<fs::path, std::wstring>> queue;
+    struct Pending {
+        fs::path path;
+        std::wstring text;   // encoded on the writer thread
+        std::string bytes;   // or already encoded (large Scintilla documents)
+        bool encoded = false;
+    };
+    std::deque<Pending> queue;
     fs::path writing;  // empty when idle
     std::vector<fs::path> failed;
     bool started = false;
@@ -133,13 +143,13 @@ void RecoveryWriterThread() {
     std::unique_lock<std::mutex> lock(writer.mutex);
     for (;;) {
         writer.wake.wait(lock, [&] { return !writer.queue.empty(); });
-        auto [path, text] = std::move(writer.queue.front());
+        RecoveryWriter::Pending pending = std::move(writer.queue.front());
         writer.queue.pop_front();
+        const fs::path path = pending.path;
         writer.writing = path;
         lock.unlock();
-        const bool written = WriteTextFile(path, text, 1, 0, true);
-        text.clear();
-        text.shrink_to_fit();
+        const bool written = pending.encoded ? WriteDataFile(path, pending.bytes) : WriteTextFile(path, pending.text, 1, 0, true);
+        pending = {};
         lock.lock();
         if (!written) writer.failed.push_back(path);
         writer.writing.clear();
@@ -147,7 +157,7 @@ void RecoveryWriterThread() {
     }
 }
 
-void QueueRecoveryWrite(const fs::path& path, std::wstring&& text) {
+void QueueRecoveryWrite(RecoveryWriter::Pending&& item) {
     RecoveryWriter& writer = g_recoveryWriter;
     std::lock_guard<std::mutex> lock(writer.mutex);
     if (!writer.started) {
@@ -155,13 +165,20 @@ void QueueRecoveryWrite(const fs::path& path, std::wstring&& text) {
         writer.started = true;
     }
     for (auto& pending : writer.queue) {
-        if (pending.first == path) {
-            pending.second = std::move(text);
+        if (pending.path == item.path) {
+            pending = std::move(item);
             return;
         }
     }
-    writer.queue.emplace_back(path, std::move(text));
+    writer.queue.push_back(std::move(item));
     writer.wake.notify_one();
+}
+
+void QueueRecoveryWrite(const fs::path& path, std::wstring&& text) {
+    RecoveryWriter::Pending item;
+    item.path = path;
+    item.text = std::move(text);
+    QueueRecoveryWrite(std::move(item));
 }
 
 // Waits for queued writes, so a synchronous snapshot or a deletion that
@@ -177,7 +194,7 @@ void CancelRecoveryWrite(const fs::path& path) {
     RecoveryWriter& writer = g_recoveryWriter;
     std::unique_lock<std::mutex> lock(writer.mutex);
     writer.queue.erase(std::remove_if(writer.queue.begin(), writer.queue.end(),
-        [&](const auto& pending) { return pending.first == path; }), writer.queue.end());
+        [&](const auto& pending) { return pending.path == path; }), writer.queue.end());
     while (writer.writing == path) {
         lock.unlock();
         Sleep(5);
@@ -211,7 +228,15 @@ bool SaveDocumentRecovery(TabDocument& document, bool background = false) {
         const ULONGLONG now = GetTickCount64();
         if (now - document.lastEditTick < 3000 && now - document.lastSnapshotTick < 30000) return true;  // still dirty
         // Snapshots always use UTF-8 BOM + CRLF (WriteTextFile converts the \r breaks).
-        QueueRecoveryWrite(document.snapshotPath, GetEditorRawText(document.editor));
+        if (IsScintillaEditor(document.editor)) {
+            RecoveryWriter::Pending item;
+            item.path = document.snapshotPath;
+            item.bytes = SciEncodeUtf8(document.editor, 0, true);
+            item.encoded = true;
+            QueueRecoveryWrite(std::move(item));
+        } else {
+            QueueRecoveryWrite(document.snapshotPath, GetEditorRawText(document.editor));
+        }
         document.lastSnapshotTick = now;
         document.recoveryDirty = false;
         return true;
@@ -219,6 +244,12 @@ bool SaveDocumentRecovery(TabDocument& document, bool background = false) {
 
     // Snapshots always use UTF-8 BOM + CRLF so recovery never depends on the
     // user's chosen save encoding (ANSI would silently drop characters).
+    if (large && IsScintillaEditor(document.editor)) {
+        if (!WriteDataFile(document.snapshotPath, SciEncodeUtf8(document.editor, 0, true))) return false;
+        document.lastSnapshotTick = GetTickCount64();
+        document.recoveryDirty = false;
+        return true;
+    }
     const std::wstring text = large ? GetEditorRawText(document.editor) : GetWindowTextValue(document.editor);
     if (!WriteTextFile(document.snapshotPath, text, 1, 0, true)) {
         return false;
@@ -529,6 +560,10 @@ void DrawEditorGuides(HWND editor) {
 LRESULT CALLBACK EditorProc(HWND editor, UINT message, WPARAM wParam, LPARAM lParam) {
     const auto oldIt = g_editorProcs.find(editor);
     const WNDPROC oldProc = oldIt != g_editorProcs.end() ? oldIt->second : nullptr;
+    if (message != WM_PASTE) {
+        LRESULT answered = 0;
+        if (SciHandleRichEditMessage(editor, message, wParam, lParam, answered)) return answered;
+    }
 
     if (message == WM_IME_STARTCOMPOSITION) {
         g_imeComposingEditors.insert(editor);
@@ -669,6 +704,7 @@ LRESULT CALLBACK EditorProc(HWND editor, UINT message, WPARAM wParam, LPARAM lPa
     if (message == WM_NCDESTROY) {
         g_editorProcs.erase(editor);
         g_imeComposingEditors.erase(editor);
+        ForgetScintillaEditor(editor);
     } else if (message == WM_MOUSEWHEEL || message == WM_KEYDOWN || message == WM_VSCROLL) {
         // EN_VSCROLL is not sent for wheel or keyboard scrolling.
         for (TabDocument& document : g_app.documents) {
@@ -714,7 +750,7 @@ LRESULT CALLBACK EditorProc(HWND editor, UINT message, WPARAM wParam, LPARAM lPa
         if (g_app.window) SetTimer(g_app.window, kTimerHighlight, kHighlightDelayMs, nullptr);
     }
     if (message == WM_PAINT) {
-        DrawEditorGuides(editor);
+        if (!IsScintillaEditor(editor)) DrawEditorGuides(editor);  // Scintilla draws whitespace and guides
         DrawMultiCaretOverlay(editor);
     }
     return result;
@@ -781,10 +817,137 @@ struct DocumentFormat {
     uint64_t fileTimestamp = 0;
 };
 
+// ---- Scintilla appearance ----------------------------------------------------------------------
+
+void ApplyScintillaStyles(HWND editor) {
+    SciEditor* state = SciFind(editor);
+    if (!state) return;
+    const ThemePalette& palette = CurrentPalette();
+    const std::string face = WideToUtf8(g_app.fontFamily);
+    Sci(editor, SCI_STYLESETFONT, STYLE_DEFAULT, reinterpret_cast<sptr_t>(face.c_str()));
+    Sci(editor, SCI_STYLESETSIZEFRACTIONAL, STYLE_DEFAULT, std::max(1, g_app.fontSize) * SC_FONT_SIZE_MULTIPLIER);
+    Sci(editor, SCI_STYLESETFORE, STYLE_DEFAULT, palette.editorText);
+    Sci(editor, SCI_STYLESETBACK, STYLE_DEFAULT, palette.editorBackground);
+    Sci(editor, SCI_STYLESETBOLD, STYLE_DEFAULT, 0);
+    Sci(editor, SCI_STYLECLEARALL);
+    // Style number = token kind (see SciApplySyntax).
+    for (int kind = 0; kind <= static_cast<int>(Tok::Column5); ++kind) {
+        const SyntaxStyle style = StyleFor(static_cast<Tok>(kind));
+        Sci(editor, SCI_STYLESETFORE, kind, style.color);
+        Sci(editor, SCI_STYLESETBOLD, kind, style.bold ? 1 : 0);
+    }
+    Sci(editor, SCI_STYLESETFORE, STYLE_LINENUMBER, palette.gutterText);
+    Sci(editor, SCI_STYLESETBACK, STYLE_LINENUMBER, palette.gutterBackground);
+    Sci(editor, SCI_STYLESETFORE, STYLE_BRACELIGHT, palette.editorText);
+    Sci(editor, SCI_STYLESETBACK, STYLE_BRACELIGHT, BracketMatchHighlightColor());
+    Sci(editor, SCI_STYLESETFORE, STYLE_INDENTGUIDE, Blend(palette.editorBackground, palette.gutterText, 45));
+    Sci(editor, SCI_SETCARETFORE, palette.editorText);
+    Sci(editor, SCI_SETCARETLINEBACK, CurrentLineHighlightColor());
+    const COLORREF selection = Blend(palette.editorBackground, palette.accent, g_app.darkTheme ? 38 : 26);
+    Sci(editor, SCI_SETSELBACK, 1, selection);
+    Sci(editor, SCI_SETADDITIONALSELBACK, selection);
+    Sci(editor, SCI_SETSELFORE, 0, 0);
+    Sci(editor, SCI_SETWHITESPACEFORE, 1, Blend(palette.editorBackground, palette.gutterText, 60));
+    Sci(editor, SCI_SETVIEWWS, g_app.showWhitespace ? SCWS_VISIBLEALWAYS : SCWS_INVISIBLE);
+    Sci(editor, SCI_SETINDENTATIONGUIDES, g_app.showIndentGuides ? SC_IV_LOOKBOTH : SC_IV_NONE);
+    Sci(editor, SCI_SETMARGINBACKN, 1, palette.gutterBackground);
+    Sci(editor, SCI_SETMARGINTYPEN, 1, SC_MARGIN_COLOUR);
+    Sci(editor, SCI_SETFOLDMARGINCOLOUR, 1, palette.gutterBackground);
+    Sci(editor, SCI_SETFOLDMARGINHICOLOUR, 1, palette.gutterBackground);
+    Sci(editor, SCI_MARKERSETFORE, 1, palette.accent);
+    Sci(editor, SCI_MARKERSETBACK, 1, palette.accent);
+    for (const int marker : {SC_MARKNUM_FOLDER, SC_MARKNUM_FOLDEROPEN}) {
+        Sci(editor, SCI_MARKERSETFORE, marker, palette.gutterText);
+        Sci(editor, SCI_MARKERSETBACK, marker, palette.gutterText);
+    }
+    Sci(editor, SCI_SETMARGINLEFT, 0, Scale(kEditorTextMargin));
+    state->marginKey = -1;  // the number width depends on the font
+    InvalidateRect(editor, nullptr, TRUE);
+}
+
+// Line-number margin width (digits of the line count) and bookmark markers.
+void SciSyncMarginsAndMarkers(TabDocument& document) {
+    HWND editor = document.editor;
+    SciEditor* state = SciFind(editor);
+    if (!state) return;
+    int digits = 3;
+    for (sptr_t value = Sci(editor, SCI_GETLINECOUNT); value >= 1000; value /= 10) ++digits;
+    const int key = g_app.showLineNumbers ? digits : 0;
+    if (state->marginKey != key) {
+        state->marginKey = key;
+        const std::string sample(static_cast<size_t>(digits), '9');
+        const int numbers = g_app.showLineNumbers
+            ? static_cast<int>(Sci(editor, SCI_TEXTWIDTH, STYLE_LINENUMBER, reinterpret_cast<sptr_t>(sample.c_str()))) + Scale(10) : 0;
+        Sci(editor, SCI_SETMARGINWIDTHN, 0, numbers);
+        Sci(editor, SCI_SETMARGINWIDTHN, 1, g_app.showLineNumbers ? Scale(12) : 0);
+        Sci(editor, SCI_SETMARGINWIDTHN, 2, g_app.showLineNumbers ? Scale(14) : 0);
+    }
+    if (state->markedBookmarks != document.bookmarks) {
+        Sci(editor, SCI_MARKERDELETEALL, 1);
+        for (const int line : document.bookmarks) Sci(editor, SCI_MARKERADD, line - 1, 1);
+        state->markedBookmarks = document.bookmarks;
+    }
+}
+
+// Fold levels from the detected {...} blocks, then each block's collapsed state.
+void SciApplyFolds(TabDocument& document) {
+    HWND editor = document.editor;
+    if (!IsScintillaEditor(editor)) return;
+    const sptr_t lines = Sci(editor, SCI_GETLINECOUNT);
+    std::vector<int> delta(static_cast<size_t>(lines) + 2, 0);
+    std::vector<char> header(static_cast<size_t>(lines) + 1, 0);
+    std::vector<std::pair<int, bool>> heads;
+    for (const FoldRegion& region : document.folds) {
+        if (region.line < 0 || region.line >= lines) continue;
+        const sptr_t endLine = Sci(editor, SCI_LINEFROMPOSITION, SciByteFromU16(editor, std::max(region.start, region.end - 1)));
+        if (endLine <= region.line) continue;
+        ++delta[static_cast<size_t>(region.line) + 1];
+        --delta[static_cast<size_t>(endLine) + 1];
+        header[static_cast<size_t>(region.line)] = 1;
+        heads.emplace_back(region.line, region.collapsed);
+    }
+    int depth = 0;
+    for (sptr_t line = 0; line < lines; ++line) {
+        depth += delta[static_cast<size_t>(line)];
+        const int level = (SC_FOLDLEVELBASE + depth) | (header[static_cast<size_t>(line)] ? SC_FOLDLEVELHEADERFLAG : 0);
+        if (Sci(editor, SCI_GETFOLDLEVEL, line) != level) Sci(editor, SCI_SETFOLDLEVEL, line, level);
+    }
+    for (const auto& [line, collapsed] : heads) {
+        const bool expanded = Sci(editor, SCI_GETFOLDEXPANDED, line) != 0;
+        if (expanded == collapsed) Sci(editor, SCI_FOLDLINE, line, collapsed ? SC_FOLDACTION_CONTRACT : SC_FOLDACTION_EXPAND);
+    }
+}
+
+// A click in the margins: a fold marker toggles its block, anywhere else a bookmark.
+void SciMarginClick(HWND editor, Sci_Position position, int margin) {
+    for (size_t index = 0; index < g_app.documents.size(); ++index) {
+        TabDocument& document = g_app.documents[index];
+        if (document.editor != editor) continue;
+        const int line = static_cast<int>(Sci(editor, SCI_LINEFROMPOSITION, position));
+        if (margin == 2 && (Sci(editor, SCI_GETFOLDLEVEL, line) & SC_FOLDLEVELHEADERFLAG) != 0) {
+            DetectFoldRegions(document);
+            for (FoldRegion& region : document.folds) {
+                if (region.line != line) continue;
+                region.collapsed = !region.collapsed;
+                SciApplyFolds(document);
+                g_app.stateDirty = true;
+                return;
+            }
+        }
+        ToggleBookmarkAtLine(static_cast<int>(index), line + 1);
+        return;
+    }
+}
+
 // RichEdit wraps against the window when the target line width is 0 and never
 // wraps when it is 1; the WS_HSCROLL style alone does not change wrapping.
 void ApplyWordWrap(HWND editor) {
     if (!editor) return;
+    if (IsScintillaEditor(editor)) {
+        Sci(editor, SCI_SETWRAPMODE, g_app.wordWrap ? SC_WRAP_WORD : SC_WRAP_NONE);
+        Sci(editor, SCI_SETHSCROLLBAR, g_app.wordWrap ? 0 : 1);
+        return;
+    }
     SendMessageW(editor, EM_SETTARGETDEVICE, 0, g_app.wordWrap ? 0 : 1);
     const LONG style = GetWindowLongW(editor, GWL_STYLE);
     const LONG wanted = g_app.wordWrap ? (style & ~WS_HSCROLL) : (style | WS_HSCROLL);
@@ -799,7 +962,7 @@ void ApplyWordWrap(HWND editor) {
 // something to scroll.
 void UpdateHorizontalScrollbar(HWND editor) {
     static bool updating = false;
-    if (!editor || updating) return;
+    if (!editor || updating || IsScintillaEditor(editor)) return;
     updating = true;
     bool needed = false;
     if (!g_app.wordWrap) {
@@ -828,7 +991,7 @@ void ApplyWordWrapAll() {
 // of text, nothing else. RichEdit keeps a custom top inset of its text area
 // through resizes and margin changes, so setting it once is enough.
 void ApplyEditorTopInset(HWND editor) {
-    if (!editor) return;
+    if (!editor || IsScintillaEditor(editor)) return;  // Scintilla: LayoutChildren leaves the gap
     // A rectangle set while the editor has no size yet is turned into
     // left 0 / top 0 and stays so; it is applied on the first WM_SIZE instead.
     RECT client{};
@@ -848,6 +1011,22 @@ void ApplyEditorTopInset(HWND editor) {
 
 void ApplyEditorLineSpacing(HWND editor) {
     if (!editor) return;
+    if (IsScintillaEditor(editor)) {
+        // Same line box as for RichEdit: font height + 2 px, times the spacing,
+        // as extra space split above and below the text.
+        HDC dc = GetDC(editor);
+        TEXTMETRICW metrics{};
+        HGDIOBJ previous = SelectObject(dc, g_app.editorFont ? g_app.editorFont : GetStockObject(DEFAULT_GUI_FONT));
+        GetTextMetricsW(dc, &metrics);
+        SelectObject(dc, previous);
+        ReleaseDC(editor, dc);
+        const int basePixels = std::max(1, static_cast<int>(metrics.tmHeight) + Scale(2));
+        const int linePixels = std::max(basePixels, MulDiv(basePixels, g_app.lineSpacingPercent, 100));
+        const int extra = linePixels - static_cast<int>(metrics.tmHeight);
+        Sci(editor, SCI_SETEXTRAASCENT, extra / 2);
+        Sci(editor, SCI_SETEXTRADESCENT, extra - extra / 2);
+        return;
+    }
     EditorEventMute mute(editor);
     const SelectionState savedSelection = CaptureSelection(editor);
     const LONG firstVisibleLine = static_cast<LONG>(SendMessageW(editor, EM_GETFIRSTVISIBLELINE, 0, 0));
@@ -893,6 +1072,7 @@ void ApplyEditorLineSpacing(HWND editor) {
 }
 
 void ApplyEditorLineSpacingAll() {
+    if (g_app.window) LayoutChildren(g_app.window);
     for (const TabDocument& document : g_app.documents) {
         ApplyEditorLineSpacing(document.editor);
     }
@@ -960,6 +1140,29 @@ void OpenCustomTopSpacingDialog() {
 void LoadDocumentText(TabDocument& document, const std::wstring& text, bool modified) {
     const bool largeFileMode = text.size() >= (8ull << 20);
     document.largeFileMode = largeFileMode;
+    if (IsScintillaEditor(document.editor)) {
+        HWND editor = document.editor;
+        {
+        EditorEventMute mute(editor);
+        ApplyEditorTheme(editor);
+        ApplyEditorLineSpacing(editor);
+        ApplyWordWrap(editor);
+        SciSetAllText(editor, text);
+        if (!largeFileMode) {
+            DetectFoldRegions(document);
+            if (LanguageFromPath(document.path) == kLanguagePlain) document.sniffedLanguage = SniffLanguage(text);
+        }
+        if (modified) SendMessageW(editor, EM_SETMODIFY, TRUE, 0);
+        document.textHash = HashText(text);
+        document.logicalLineCount = CountRealLines(text);
+        document.textLength = EditorTextLength(editor);
+        document.syntaxColored.clear();
+        document.syntaxStale = true;
+        }
+        SendMessageW(editor, EM_SETEVENTMASK, 0, kEditorEventMask);
+        SciSyncMarginsAndMarkers(document);
+        return;
+    }
 
     // Loading a large buffer must not cause RichEdit to repaint or notify the
     // parent for every internal insertion. Stream UTF-16 into the control so
@@ -1042,6 +1245,38 @@ void LoadDocumentText(TabDocument& document, const std::wstring& text, bool modi
     if (resized) SetWindowPos(document.editor, nullptr, 0, 0, placed.right - placed.left, placed.bottom - placed.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+// Large UTF-8 files into a Scintilla tab as bytes (SciReadUtf8File). False:
+// not applicable, use ReadTextFile + LoadDocumentText.
+bool LoadDocumentBytes(TabDocument& document, const fs::path& path, bool modified, int* encoding, int* lineEnding) {
+    if (!IsScintillaEditor(document.editor)) return false;
+    std::error_code error;
+    if (fs::file_size(path, error) < kSciByteLoadBytes || error) return false;
+    std::vector<char> bytes;
+    int detectedEncoding = 0, detectedLineEnding = -1;
+    if (!SciReadUtf8File(path, bytes, detectedEncoding, detectedLineEnding)) return false;
+    HWND editor = document.editor;
+    {
+        EditorEventMute mute(editor);
+        ApplyEditorTheme(editor);
+        ApplyEditorLineSpacing(editor);
+        ApplyWordWrap(editor);
+        const uint64_t sizeHash = bytes.size() * 0x9E3779B97F4A7C15ull;
+        SciLoadUtf8(editor, std::move(bytes));
+        if (modified) SendMessageW(editor, EM_SETMODIFY, TRUE, 0);
+        document.largeFileMode = true;
+        document.textHash = sizeHash | 1;
+        document.logicalLineCount = static_cast<int>(Sci(editor, SCI_GETLINECOUNT));
+        document.textLength = EditorTextLength(editor);
+        document.syntaxColored.clear();
+        document.folds.clear();
+    }
+    SendMessageW(editor, EM_SETEVENTMASK, 0, kEditorEventMask);
+    SciSyncMarginsAndMarkers(document);
+    if (encoding) *encoding = detectedEncoding;
+    if (lineEnding) *lineEnding = detectedLineEnding >= 0 ? detectedLineEnding : g_app.lineEndingIndex;
+    return true;
+}
+
 // Reads a deferred tab's text now (see TabDocument::deferredLoad).
 void LoadDeferredDocument(TabDocument& document) {
     if (!document.deferredLoad) return;
@@ -1052,6 +1287,13 @@ void LoadDeferredDocument(TabDocument& document) {
     if (document.deferredFromFile) {
         int encoding = 0;
         int lineEnding = 0;
+        if (LoadDocumentBytes(document, document.deferredSource, document.modified, &encoding, &lineEnding)) {
+            document.encoding = encoding;
+            document.lineEnding = lineEnding;
+            document.fileTimestamp = FileTimestamp(document.deferredSource);
+            SetCursor(previous);
+            return;
+        }
         loaded = ReadTextFile(document.deferredSource, text, &encoding, &lineEnding);
         if (loaded) {
             document.encoding = encoding;
@@ -1059,6 +1301,10 @@ void LoadDeferredDocument(TabDocument& document) {
             document.fileTimestamp = FileTimestamp(document.deferredSource);
         }
     } else {
+        if (LoadDocumentBytes(document, document.deferredSource, document.modified, nullptr, nullptr)) {
+            SetCursor(previous);
+            return;
+        }
         loaded = ReadTextFile(document.deferredSource, text);
     }
     if (!loaded) {
@@ -1110,17 +1356,7 @@ int CreateDocument(std::wstring path, std::wstring title, std::wstring text,
         ? *explicitSnapshot
         : AllocateSnapshotPath();
 
-    document.editor = CreateWindowExW(
-        0,  // no 3D client edge: it drew a bright frame in dark themes
-        L"RICHEDIT50W",
-        nullptr,
-        WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | ES_LEFT | ES_MULTILINE |
-            ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_NOHIDESEL | ES_WANTRETURN,
-        0, kTabHeight, 0, 0,
-        g_app.window,
-        nullptr,
-        g_app.instance,
-        nullptr);
+    document.editor = CreateScintillaEditor(g_app.window, g_app.instance);
 
     if (!document.editor) {
         return -1;
@@ -1182,6 +1418,14 @@ bool SaveDocument(int index, bool saveAs) {
         }
     }
 
+    if (IsScintillaEditor(document.editor) && (document.encoding == 0 || document.encoding == 1) &&
+        Sci(document.editor, SCI_GETLENGTH) >= static_cast<sptr_t>(1 << 20)) {
+        if (!WriteAtomicFile(target, SciEncodeUtf8(document.editor, document.lineEnding, document.encoding == 1))) {
+            MessageBoxW(g_app.window, L"文件保存失败，请检查路径和权限。", kWindowTitle, MB_ICONERROR);
+            return false;
+        }
+        return FinishDocumentSave(index, target);
+    }
     const std::wstring text = GetWindowTextValue(document.editor);
     if (document.encoding == kEncodingAnsi && !IsAnsiRepresentable(text)) {
         const int choice = MessageBoxW(g_app.window,
@@ -1195,7 +1439,12 @@ bool SaveDocument(int index, bool saveAs) {
         MessageBoxW(g_app.window, L"文件保存失败，请检查路径和权限。", kWindowTitle, MB_ICONERROR);
         return false;
     }
+    return FinishDocumentSave(index, target);
+}
 
+// The file was written: the tab now shows it, unmodified.
+bool FinishDocumentSave(int index, const fs::path& target) {
+    TabDocument& document = g_app.documents[static_cast<size_t>(index)];
     const bool pathChanged = !SamePath(document.path, target);
     document.path = target.wstring();
     document.title = FileTitle(target);
@@ -1239,8 +1488,10 @@ bool OpenFileInNewTab(const fs::path& path) {
 
     std::error_code sizeError;
     const uintmax_t bytes = fs::file_size(path, sizeError);
-    constexpr uintmax_t kLargeFilePromptLimit = 100ull << 20;
-    constexpr uintmax_t kLargeFileHardLimit = 512ull << 20;
+    // Scintilla edits files up to 1 GB (UTF-16 positions must fit in 31 bits,
+    // and memory is about the file size); larger ones open in the viewer.
+    constexpr uintmax_t kLargeFilePromptLimit = 1ull << 30;
+    constexpr uintmax_t kLargeFileHardLimit = 1ull << 30;
     wchar_t sizeBuffer[64]{};
     if (bytes >= (1ull << 30)) swprintf_s(sizeBuffer, L"%.1f GB", bytes / static_cast<double>(1ull << 30));
     else swprintf_s(sizeBuffer, L"%.1f MB", bytes / static_cast<double>(1ull << 20));
@@ -1261,6 +1512,28 @@ bool OpenFileInNewTab(const fs::path& path) {
 
     std::wstring text;
     DocumentFormat format;
+    if (!sizeError && bytes >= kSciByteLoadBytes) {
+        // Large: an empty tab first, then the file's bytes into it.
+        HCURSOR previousCursor = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+        const int index = CreateDocument(path.wstring(), FileTitle(path), {}, false, false, 0, 0, 0, nullptr, format);
+        if (index >= 0) {
+            TabDocument& created = g_app.documents[static_cast<size_t>(index)];
+            int encoding = 0, lineEnding = 0;
+            if (LoadDocumentBytes(created, path, false, &encoding, &lineEnding)) {
+                created.encoding = encoding;
+                created.lineEnding = lineEnding;
+                created.fileTimestamp = FileTimestamp(path);
+                SetCursor(previousCursor);
+                SelectTab(index);
+                g_app.stateDirty = true;
+                return true;
+            }
+            // Not UTF-8: drop the tab and use the normal path.
+            DestroyWindow(created.editor);
+            g_app.documents.erase(g_app.documents.begin() + index);
+        }
+        SetCursor(previousCursor);
+    }
     if (!ReadTextFile(path, text, &format.encoding, &format.lineEnding)) {
         MessageBoxW(g_app.window, L"文件打开失败，请检查路径和权限。", kWindowTitle, MB_ICONERROR);
         return false;

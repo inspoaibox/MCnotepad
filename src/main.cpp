@@ -8,6 +8,7 @@
 // the order below.
 
 #include "parts/00_app_state.cpp"  // Includes, command IDs, constants, document and application state
+#include "parts/00a_scintilla_editor.cpp"  // Scintilla document editors behind a RichEdit-compatible message layer
 #include "parts/01_theme_editor_basics.cpp"  // Theme palettes, DPI helpers, TOM access, folding, multi-caret
 #include "parts/02_syntax_lexer.cpp"  // Syntax highlighting: language specs and lexer
 #include "parts/03_syntax_paint_gutter.cpp"  // Applying colours, bracket match, bookmarks, line-number gutter, string helpers

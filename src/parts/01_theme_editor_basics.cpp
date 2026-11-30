@@ -319,6 +319,10 @@ void ApplyEditorTheme(HWND editor) {
     EditorEventMute mute(editor);
     // Dark scrollbars in dark themes (system theme class on Windows 10 1809+).
     SetWindowTheme(editor, g_app.darkTheme ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+    if (IsScintillaEditor(editor)) {
+        ApplyScintillaStyles(editor);
+        return;
+    }
     const COLORREF background = EditorBackground();
     const COLORREF foreground = EditorForeground();
     SendMessageW(editor, EM_SETBKGNDCOLOR, 0, background);
@@ -338,6 +342,12 @@ void ApplyEditorTheme(HWND editor) {
 
 void RefreshGutter() {
     if (g_app.gutter) InvalidateRect(g_app.gutter, nullptr, TRUE);
+    // Scintilla tabs draw their own margins; keep their numbers' width and the
+    // bookmark markers current.
+    if (g_app.activeIndex >= 0 && g_app.activeIndex < static_cast<int>(g_app.documents.size())) {
+        TabDocument& document = g_app.documents[static_cast<size_t>(g_app.activeIndex)];
+        if (IsScintillaEditor(document.editor)) SciSyncMarginsAndMarkers(document);
+    }
 }
 
 // Text Object Model access for colouring without moving the selection and
@@ -534,7 +544,11 @@ void DetectFoldRegions(TabDocument& document) {
         if (left.line != right.line) return left.line < right.line;
         return left.start < right.start;
     });
-    if (hadCollapsed) {
+    if (hadCollapsed && IsScintillaEditor(document.editor)) {
+        // A block stays collapsed while its first line is still folded.
+        for (FoldRegion& region : document.folds) region.collapsed = Sci(document.editor, SCI_GETFOLDEXPANDED, region.line) == 0 &&
+            (Sci(document.editor, SCI_GETFOLDLEVEL, region.line) & SC_FOLDLEVELHEADERFLAG) != 0;
+    } else if (hadCollapsed) {
         TextDocumentRef tom(document.editor);
         ITextRange* range = nullptr;
         if (tom && SUCCEEDED(tom.document()->Range(0, 0, &range)) && range) {
@@ -554,6 +568,10 @@ void DetectFoldRegions(TabDocument& document) {
 
 void ApplyFoldVisibility(TabDocument& document) {
     if (!document.editor) return;
+    if (IsScintillaEditor(document.editor)) {
+        SciApplyFolds(document);
+        return;
+    }
     TextDocumentRef tom(document.editor);
     if (!tom) return;
     long freeze = 0;
@@ -596,6 +614,7 @@ void UnfoldAllBlocks() {
     for (FoldRegion& region : document->folds) region.collapsed = false;
     ApplyFoldVisibility(*document);
     // Also text hidden by a block whose braces were edited away since.
+    if (IsScintillaEditor(document->editor)) Sci(document->editor, SCI_SHOWLINES, 0, Sci(document->editor, SCI_GETLINECOUNT) - 1);
     TextDocumentRef tom(document->editor);
     if (tom) {
         tom.document()->Undo(tomSuspend, nullptr);
@@ -895,6 +914,10 @@ private:
 // EM_REPLACESEL(TRUE, text) that stays fast for large text.
 void ReplaceEditorSelection(HWND editor, std::wstring_view text) {
     if (!editor) return;
+    if (IsScintillaEditor(editor)) {
+        SciReplaceSelection(editor, text);
+        return;
+    }
     if (text.size() >= kStreamedInsertChars) {
         // The whole text of a large-file tab (Replace All, a tool replacing
         // everything): it has no undo anyway, so empty it and load as when
@@ -956,6 +979,7 @@ void ReplaceEditorSelection(HWND editor, std::wstring_view text) {
 // Pastes the clipboard's text through ReplaceEditorSelection when it is
 // large; returns false to leave small pastes to RichEdit (EM_PASTESPECIAL).
 bool PasteLargeClipboardText(HWND editor) {
+    if (IsScintillaEditor(editor)) return false;  // Scintilla pastes megabytes quickly itself
     if ((GetWindowLongW(editor, GWL_STYLE) & ES_READONLY) != 0) return false;
     if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(editor)) return false;
     std::wstring text;

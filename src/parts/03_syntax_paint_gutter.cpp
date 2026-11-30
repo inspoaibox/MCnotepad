@@ -53,6 +53,61 @@ void PaintSyntaxRange(TabDocument& document, TextDocumentRef& tom, StyleFonts& f
     }
 }
 
+// Scintilla: the whole document's styles in one call, from the tokens (UTF-16
+// offsets) walked alongside the UTF-8 text. Style number = token kind.
+void SciApplySyntax(TabDocument& document) {
+    HWND editor = document.editor;
+    const Sci_Position bytes = Sci(editor, SCI_GETLENGTH);
+    if (document.syntaxTokens.empty()) {
+        if (document.syntaxHadColors && bytes > 0) {
+            Sci(editor, SCI_STARTSTYLING, 0);
+            Sci(editor, SCI_SETSTYLING, bytes, 0);
+        }
+        document.syntaxHadColors = false;
+        return;
+    }
+    const auto* text = reinterpret_cast<const unsigned char*>(Sci(editor, SCI_GETCHARACTERPOINTER));
+    if (!text) return;
+    std::string styles(static_cast<size_t>(bytes), '\0');
+    size_t byte = 0;
+    uint32_t unit = 0;
+    const auto advance = [&]() {
+        const unsigned char lead = text[byte];
+        const size_t size = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : (lead >> 3) == 0x1E ? 4 : 1;
+        byte = std::min(byte + size, static_cast<size_t>(bytes));
+        unit += size == 4 ? 2 : 1;
+    };
+    for (const SyntaxToken& token : document.syntaxTokens) {
+        while (unit < token.start && byte < static_cast<size_t>(bytes)) advance();
+        const char style = static_cast<char>(static_cast<int>(token.kind) & 31);
+        while (unit < token.start + token.length && byte < static_cast<size_t>(bytes)) {
+            const size_t from = byte;
+            advance();
+            std::memset(styles.data() + from, style, byte - from);
+        }
+    }
+    Sci(editor, SCI_STARTSTYLING, 0);
+    Sci(editor, SCI_SETSTYLINGEX, bytes, reinterpret_cast<sptr_t>(styles.data()));
+    document.syntaxHadColors = true;
+}
+
+// SCN_STYLENEEDED: everything is styled by SciApplySyntax; text typed since
+// takes its neighbour's style until the typing pause re-lexes.
+void SciStyleNeeded(HWND editor, Sci_Position upTo) {
+    SciEditor* state = SciFind(editor);
+    if (!state) return;
+    const Sci_Position length = Sci(editor, SCI_GETLENGTH);
+    for (const auto& [position, size] : state->pendingInserts) {
+        if (position <= 0 || size <= 0 || position + size > length || size > 4096) continue;
+        const sptr_t style = Sci(editor, SCI_GETSTYLEAT, position - 1);
+        if (style == 0) continue;
+        Sci(editor, SCI_STARTSTYLING, position);
+        Sci(editor, SCI_SETSTYLING, size, style);
+    }
+    state->pendingInserts.clear();
+    Sci(editor, SCI_STARTSTYLING, std::min(upTo, length));  // marks it styled
+}
+
 // RichEdit keeps character formatting in one array of runs; every coloured
 // token adds runs, and each insert gets slower as the array grows. Keep the
 // painted area near the view and return far-away text to plain (which merges
@@ -65,6 +120,23 @@ constexpr LONG kMaxPaintedChars = 60000;
 void SyntaxColorVisible(TabDocument& document, bool retokenize) {
     HWND editor = document.editor;
     if (!editor || !IsWindowVisible(editor)) return;
+    if (IsScintillaEditor(editor)) {
+        if (document.syntaxStale) {
+            // Not lexed since loading (first view): lex now; after typing, the timer does.
+            if (!retokenize && !document.syntaxColored.empty()) return;
+            RetokenizeDocument(document);
+            SciApplySyntax(document);
+            document.syntaxColored.assign(1, {0, 1});
+            if (!document.largeFileMode) {
+                DetectFoldRegions(document);
+                SciApplyFolds(document);
+            }
+        } else if (document.syntaxColored.empty()) {
+            SciApplySyntax(document);
+            document.syntaxColored.assign(1, {0, 1});
+        }
+        return;
+    }
     if (document.syntaxStale) {
         if (!retokenize) return;  // tokens don't match the text; the timer re-lexes shortly
         RetokenizeDocument(document);
@@ -135,7 +207,7 @@ void HighlightDocument(TabDocument& document) {
     document.syntaxStale = true;
     if (!document.syntaxColored.empty() || document.syntaxHadColors) document.syntaxResetAll = true;
     document.syntaxColored.clear();
-    if (document.syntaxHadColors && !SyntaxEnabled(document)) {
+    if (document.syntaxHadColors && !SyntaxEnabled(document) && !IsScintillaEditor(document.editor)) {
         // Switched to plain text: drop old colours once.
         EditorEventMute mute(document.editor);
         TextDocumentRef tom(document.editor);
@@ -201,6 +273,10 @@ SelectionState CaptureSelection(HWND editor) {
     SelectionState state;
     SendMessageW(editor, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&state.range));
     if (state.range.cpMin == state.range.cpMax) return state;
+    if (IsScintillaEditor(editor)) {
+        state.caretAtStart = Sci(editor, SCI_GETCURRENTPOS) < Sci(editor, SCI_GETANCHOR);
+        return state;
+    }
     TextDocumentRef tom(editor);
     ITextSelection* selection = nullptr;
     if (tom && SUCCEEDED(tom.document()->GetSelection(&selection)) && selection) {
@@ -224,6 +300,7 @@ void ApplyCurrentLineHighlight(TabDocument& document, bool force) {
     (void)force;
     HWND editor = document.editor;
     if (!editor || !IsWindow(editor) || !IsWindowVisible(editor)) return;
+    if (IsScintillaEditor(editor)) return;  // Scintilla draws the caret line itself
     // Do not paint the active line into RichEdit character backgrounds. The
     // TOM `tomLine` range can expand across wrapped paragraphs and leave
     // large blocks of text tinted, which looks like accidental selection and
@@ -358,6 +435,13 @@ void ApplyBracketMatchHighlight(TabDocument& document, bool force) {
         if (local >= 0) match = windowStart + local;
     }
     if (!force && anchor == document.bracketMatchStart && match == document.bracketMatchEnd) return;
+    if (IsScintillaEditor(editor)) {
+        document.bracketMatchStart = anchor;
+        document.bracketMatchEnd = match;
+        if (anchor >= 0 && match >= 0) Sci(editor, SCI_BRACEHIGHLIGHT, SciByteFromU16(editor, anchor), SciByteFromU16(editor, match));
+        else Sci(editor, SCI_BRACEHIGHLIGHT, static_cast<uptr_t>(INVALID_POSITION), INVALID_POSITION);
+        return;
+    }
 
     EditorEventMute mute(editor);
     TextDocumentRef tom(editor);
@@ -398,6 +482,7 @@ constexpr UINT kHighlightDelayMs = 250;
 
 // Width needed for the active document's line numbers (at least 3 digits).
 int GutterWidthFor(HWND editor) {
+    if (IsScintillaEditor(editor)) return 0;  // Scintilla shows its own line-number margin
     // A large document's line count is known from loading and editing; asking
     // RichEdit (EM_GETLINECOUNT) makes it lay out the whole document at once,
     // 2-4 s at 20 MB, instead of in the background.

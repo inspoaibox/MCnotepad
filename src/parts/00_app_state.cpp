@@ -6,6 +6,7 @@
 #include <ole2.h>
 #include <richole.h>
 #include <tom.h>
+#include "Scintilla.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -501,6 +502,7 @@ struct AppState {
     UINT dpi = 96;
     int gutterWidth = 42;
     RECT editorRect{};  // where the active editor goes (LayoutChildren)
+    RECT editorInset{};  // the top-spacing gap above it (painted in the editor colour)
     RECT savedWindowRect{};
     bool savedWindowMaximized = false;
     bool hasSavedWindow = false;
@@ -876,6 +878,11 @@ uint64_t HashText(std::wstring_view text);
 TabDocument* ActiveDocument();
 std::wstring GetEditorRawText(HWND editor);
 void EnsureEditorLoaded(HWND editor);
+bool IsScintillaEditor(HWND editor);
+void ApplyScintillaStyles(HWND editor);
+void SciApplyFolds(struct TabDocument& document);
+bool FinishDocumentSave(int index, const std::filesystem::path& target);
+void SciSyncMarginsAndMarkers(struct TabDocument& document);
 void LoadDeferredDocument(struct TabDocument& document);
 void LoadDocumentText(struct TabDocument& document, const std::wstring& text, bool modified);
 HWND ActiveEditor();
