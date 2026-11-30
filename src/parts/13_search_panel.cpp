@@ -711,7 +711,7 @@ void ReplaceSelectedResultHere() {
     }
     std::wstring replacement = g_search.lastMatcher->ReplaceOne(selected);
     std::replace(replacement.begin(), replacement.end(), L'\n', L'\r');
-    SendMessageW(document->editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(replacement.c_str()));
+    ReplaceEditorSelection(document->editor, replacement);
     ShowNotice(L"已在编辑器中替换此处（未保存，可按 Ctrl+Z 撤销）");
 }
 

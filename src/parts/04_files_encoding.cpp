@@ -626,6 +626,7 @@ void UpdateTabTitle(int index) {
 }
 
 void CaptureEditorState(TabDocument& document) {
+    if (document.deferredLoad) return;  // the placeholder's caret is not the document's
     DWORD anchor = 0;
     DWORD caret = 0;
     SendMessageW(document.editor, EM_GETSEL,

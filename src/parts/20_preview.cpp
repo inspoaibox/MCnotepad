@@ -567,7 +567,7 @@ void PreviewOnTextChanged(HWND editor) {
     for (TabDocument& document : g_app.documents) {
         if (document.editor != editor || !document.untitled || document.language != kLanguageAuto || !document.path.empty()) continue;
         const int before = document.sniffedLanguage;
-        document.sniffedLanguage = SniffLanguage(GetEditorRawText(editor));
+        document.sniffedLanguage = SniffLanguage(EditorTextRange(editor, 0, std::min<LONG>(EditorTextLength(editor), 64 * 1024)));
         if (before != document.sniffedLanguage) InvalidateToolbar();
         break;
     }

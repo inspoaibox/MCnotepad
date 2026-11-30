@@ -26,6 +26,8 @@
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <condition_variable>
+#include <deque>
 #include <thread>
 #include <wincrypt.h>
 #include <cwctype>
@@ -293,6 +295,7 @@ enum class CloseBehavior { Prompt = 0, Direct = 1, Save = 2 };
 enum class WindowCloseBehavior { Exit = 0, MinimizeToTray = 1, Prompt = 2 };
 
 constexpr UINT kMessageTrayIcon = WM_APP + 5;
+constexpr UINT kMessageLoadDeferred = WM_APP + 6;  // load the active tab after the window is shown
 constexpr UINT kTrayIconId = 1;
 
 enum class Tok : uint8_t {
@@ -363,6 +366,14 @@ struct TabDocument {
     std::vector<MultiCaret> multiCarets;
     bool rectangleSelection = false;
     bool largeFileMode = false;
+    LONG textLength = 0;         // characters, as of the last EN_CHANGE (large-file mode)
+    ULONGLONG lastEditTick = 0;      // GetTickCount64 of the last edit
+    ULONGLONG lastSnapshotTick = 0;  // ... of the last recovery snapshot taken
+    // A large tab restored from the session is read when first shown, not at
+    // startup; until then its editor is empty and deferredSource holds the text.
+    bool deferredLoad = false;
+    bool deferredFromFile = false;  // the file itself (unmodified), else the recovery snapshot
+    fs::path deferredSource;
 };
 
 struct ClosedTab {
@@ -489,6 +500,7 @@ struct AppState {
     ULONGLONG statusNoticeUntil = 0;
     UINT dpi = 96;
     int gutterWidth = 42;
+    RECT editorRect{};  // where the active editor goes (LayoutChildren)
     RECT savedWindowRect{};
     bool savedWindowMaximized = false;
     bool hasSavedWindow = false;
@@ -863,6 +875,9 @@ void RebuildAccelerators();
 uint64_t HashText(std::wstring_view text);
 TabDocument* ActiveDocument();
 std::wstring GetEditorRawText(HWND editor);
+void EnsureEditorLoaded(HWND editor);
+void LoadDeferredDocument(struct TabDocument& document);
+void LoadDocumentText(struct TabDocument& document, const std::wstring& text, bool modified);
 HWND ActiveEditor();
 std::vector<std::wstring> SplitLines(std::wstring_view text);
 std::wstring JoinLines(const std::vector<std::wstring>& lines, std::wstring_view separator = L"\r");

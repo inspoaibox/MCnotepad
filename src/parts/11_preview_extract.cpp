@@ -1111,7 +1111,7 @@ void ApplyToolResult(TabDocument& document, CHARRANGE range, const std::wstring&
         target = CHARRANGE{end, end};
     }
     SendMessageW(editor, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&target));
-    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(insertion.c_str()));
+    ReplaceEditorSelection(editor, insertion);
     const LONG total = static_cast<LONG>(GetEditorRawText(editor).size());
     const LONG start = mode == 2 ? target.cpMin + 1 : target.cpMin;
     CHARRANGE selection{std::min(start, total), std::min(total, start + RichEditLength(result))};

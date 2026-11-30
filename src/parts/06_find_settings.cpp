@@ -78,7 +78,7 @@ int ReplaceAllText(const wchar_t* needle, const wchar_t* replacement, DWORD flag
     POINT scroll{};
     SendMessageW(editor, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&scroll));
     SendMessageW(editor, EM_SETSEL, 0, -1);
-    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(result.c_str()));
+    ReplaceEditorSelection(editor, result);
     SendMessageW(editor, EM_SETSEL, 0, 0);
     SendMessageW(editor, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&scroll));
     RefreshGutter();
@@ -1086,10 +1086,12 @@ void ReloadDocumentFromDisk(int index) {
     CHARRANGE selection{};
     SendMessageW(document.editor, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
     {
+        // The same path as opening a file: empty the editor, then load. (A
+        // reload is not undoable, so nothing is gained by replacing in place,
+        // which at 20 MB took three times as long.)
         EditorEventMute mute(document.editor);
-        SetWindowTextW(document.editor, text.c_str());
-        ApplyEditorTheme(document.editor);
-        SendMessageW(document.editor, EM_SETMODIFY, FALSE, 0);
+        SetWindowTextW(document.editor, L"");
+        LoadDocumentText(document, text, false);
     }
     document.encoding = encoding;
     document.lineEnding = lineEnding;
@@ -1097,7 +1099,6 @@ void ReloadDocumentFromDisk(int index) {
     document.highlightedLine = -1;
     document.bracketMatchStart = -1;
     document.bracketMatchEnd = -1;
-    { const std::wstring loaded = GetEditorRawText(document.editor); document.textHash = HashText(loaded); document.logicalLineCount = CountRealLines(loaded); }
     document.fileTimestamp = FileTimestamp(document.path);
     MarkRecoveryDirty(index);
     HighlightDocument(document);

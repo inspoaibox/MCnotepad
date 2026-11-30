@@ -149,18 +149,39 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         if (notification == EN_CHANGE && source != nullptr && !g_app.loading) {
             for (size_t index = 0; index < g_app.documents.size(); ++index) {
                 if (g_app.documents[index].editor == source) {
-                    std::wstring currentText = GetEditorRawText(source);
-                    const uint64_t hash = HashText(currentText);
-                    if (hash == g_app.documents[index].textHash) break;  // formatting only
-                    g_app.documents[index].textHash = hash;
-                    {
-                        CHARRANGE caret{};
-                        SendMessageW(source, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&caret));
+                    TabDocument& edited = g_app.documents[index];
+                    CHARRANGE caret{};
+                    SendMessageW(source, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&caret));
+                    const LONG length = EditorTextLength(source);
+                    if (edited.largeFileMode && length != edited.textLength) {
+                        // Large file: a change of length is certainly an edit, so
+                        // skip copying and hashing megabytes per keystroke (80+ ms
+                        // at 20 MB). textHash only has to change, to invalidate
+                        // caches keyed on it; lines come from RichEdit's paragraphs.
+                        static uint64_t editCounter = 0;
+                        edited.textHash = (edited.textHash ^ (++editCounter * 0x9E3779B97F4A7C15ull)) * 0x100000001B3ull | 1;
+                        edited.textLength = length;
+                        if (!edited.bookmarks.empty() || LargeDocumentLinesAreFast(edited)) {
+                            // Line counts are only needed to move bookmarks; cheap without word wrap.
+                            if (edited.logicalLineCount < 0) DocumentLineCount(edited);
+                            ShiftBookmarksForEdit(edited, LargeDocumentLineOf(edited, length),
+                                LargeDocumentLineOf(edited, std::max<LONG>(0, caret.cpMin)));
+                        } else {
+                            edited.logicalLineCount = -1;  // counted again if a bookmark is set
+                        }
+                    } else {
+                        std::wstring currentText = GetEditorRawText(source);
+                        const uint64_t hash = HashText(currentText);
+                        if (hash == edited.textHash) break;  // formatting only
+                        edited.textHash = hash;
+                        edited.textLength = static_cast<LONG>(currentText.size());
                         const int caretLine = 1 + static_cast<int>(std::count(currentText.begin(),
                             currentText.begin() + std::min<size_t>(static_cast<size_t>(std::max<LONG>(0, caret.cpMin)), currentText.size()), L'\r'));
-                        ShiftBookmarksForEdit(g_app.documents[index], CountRealLines(currentText), caretLine);
+                        const int lineCount = CountRealLines(currentText);
+                        if (edited.logicalLineCount < 0) edited.logicalLineCount = lineCount;  // not counted: nothing to shift by
+                        ShiftBookmarksForEdit(edited, lineCount, caretLine);
+                        StoreEditorText(source, hash, std::move(currentText));
                     }
-                    StoreEditorText(source, hash, std::move(currentText));
                     PreviewOnTextChanged(source);
                     const bool wasModified = g_app.documents[index].modified;
                     g_app.documents[index].modified = true;
@@ -554,6 +575,15 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_ENABLE:
         if (wParam) ResumeDeferredWork();
         return DefWindowProcW(window, message, wParam, lParam);
+    case kMessageLoadDeferred:
+        // The active tab was restored without its text; the window is shown now.
+        if (TabDocument* document = ActiveDocument(); document && document->deferredLoad) {
+            const int index = g_app.activeIndex;
+            LoadDeferredDocument(*document);
+            g_app.activeIndex = -1;  // reselect without capturing the loading caret
+            SelectTab(index);
+        }
+        return 0;
     case kMessageOpenPendingFiles: {
         if (AppIsInModalState()) { g_deferredOpenFiles = true; return 0; }
         std::vector<std::wstring> files;
@@ -906,6 +936,26 @@ int RunSelfTests() {
             const SelectionState after = CaptureSelection(edit);
             failures += expect(after.caretAtStart && after.range.cpMin == 3 && after.range.cpMax == 15);
             (void)flat;
+            DestroyWindow(edit);
+        }
+    }
+    // Large insertions go through EM_STREAMIN (EM_REPLACESEL takes minutes
+    // at 20 MB) and must still behave like it: replace the selection, keep the
+    // text exactly, and undo in one step.
+    {
+        HWND edit = CreateWindowExW(0, L"RICHEDIT50W", nullptr, WS_POPUP | ES_MULTILINE, 0, 0, 300, 200, nullptr, nullptr, nullptr, nullptr);
+        if (edit) {
+            SendMessageW(edit, EM_SETLIMITTEXT, 0x7FFFFFFE, 0);
+            SETTEXTEX set{ST_DEFAULT, 1200};
+            SendMessageW(edit, EM_SETTEXTEX, reinterpret_cast<WPARAM>(&set), reinterpret_cast<LPARAM>(L"head\rmiddle\rtail"));
+            std::wstring big;
+            for (int i = 0; big.size() < kStreamedInsertChars + 1000; ++i) big += L"第 " + std::to_wstring(i) + L" 行 line\r";
+            SendMessageW(edit, EM_SETSEL, 5, 11);  // "middle"
+            ReplaceEditorSelection(edit, big);
+            const std::wstring after = GetEditorRawText(edit);
+            failures += expect(after == L"head\r" + big + L"\rtail");
+            SendMessageW(edit, EM_UNDO, 0, 0);
+            failures += expect(GetEditorRawText(edit) == L"head\rmiddle\rtail");
             DestroyWindow(edit);
         }
     }

@@ -1,3 +1,17 @@
+// Puts an editor where LayoutChildren placed the active one. Hidden editors
+// are only sized when shown: resizing a hidden 20 MB document made RichEdit
+// lay all of it out again (about a second) on every tab switch and window
+// resize.
+void PositionEditor(HWND editor) {
+    if (!editor) return;
+    const RECT& want = g_app.editorRect;
+    RECT now{};
+    GetWindowRect(editor, &now);
+    MapWindowPoints(nullptr, GetParent(editor), reinterpret_cast<POINT*>(&now), 2);
+    if (EqualRect(&now, &want)) return;
+    MoveWindow(editor, want.left, want.top, want.right - want.left, want.bottom - want.top, TRUE);
+}
+
 void LayoutChildren(HWND window) {
     RECT client{};
     GetClientRect(window, &client);
@@ -40,10 +54,8 @@ void LayoutChildren(HWND window) {
         MoveWindow(g_app.gutter, 0, contentY, gutterWidth, contentHeight, TRUE);
         ShowWindow(g_app.gutter, g_app.showLineNumbers ? SW_SHOW : SW_HIDE);
     }
-    for (TabDocument& document : g_app.documents) {
-        MoveWindow(document.editor, gutterWidth, contentY,
-            std::max(0, editorWidth - gutterWidth), contentHeight, TRUE);
-    }
+    g_app.editorRect = RECT{gutterWidth, contentY, gutterWidth + std::max(0, editorWidth - gutterWidth), contentY + contentHeight};
+    PositionEditor(activeEditor);
     MoveWindow(g_app.statusBar, 0, std::max(0, height - statusHeight), width, statusHeight, TRUE);
     UpdateStatusBar();
     RefreshGutter();
@@ -61,6 +73,15 @@ void SelectTab(int index) {
 
     g_app.activeIndex = index;
     TabDocument& document = g_app.documents[static_cast<size_t>(index)];
+    if (document.deferredLoad) {
+        // At startup the window is not shown yet: show it first, then load.
+        if (IsWindowVisible(g_app.window)) LoadDeferredDocument(document);
+        else PostMessageW(g_app.window, kMessageLoadDeferred, 0, 0);
+    }
+    // Lay out for this document's line-number width before placing it, so its
+    // editor is resized at most once (each resize lays a large document out again).
+    if (g_app.showLineNumbers && GutterWidthFor(document.editor) != g_app.gutterWidth) LayoutChildren(g_app.window);
+    else PositionEditor(document.editor);
     ShowWindow(document.editor, SW_SHOW);
     SetFocus(document.editor);
     RestoreEditorState(document);
@@ -88,21 +109,122 @@ void MarkRecoveryDirty(int index) {
         return;
     }
     g_app.documents[static_cast<size_t>(index)].recoveryDirty = true;
+    g_app.documents[static_cast<size_t>(index)].lastEditTick = GetTickCount64();
     g_app.stateDirty = true;
 }
 
-bool SaveDocumentRecovery(TabDocument& document) {
+// Recovery snapshots of large documents are written by one background
+// thread: encoding and writing 20 MB took 70-160 ms of the window's time
+// every two seconds while typing. Only the copy of the text is taken on the
+// window's thread. One pending write per snapshot; the newest text wins.
+struct RecoveryWriter {
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::condition_variable idle;
+    std::deque<std::pair<fs::path, std::wstring>> queue;
+    fs::path writing;  // empty when idle
+    std::vector<fs::path> failed;
+    bool started = false;
+};
+RecoveryWriter& g_recoveryWriter = *new RecoveryWriter;  // never destroyed: the thread may outlive main
+
+void RecoveryWriterThread() {
+    RecoveryWriter& writer = g_recoveryWriter;
+    std::unique_lock<std::mutex> lock(writer.mutex);
+    for (;;) {
+        writer.wake.wait(lock, [&] { return !writer.queue.empty(); });
+        auto [path, text] = std::move(writer.queue.front());
+        writer.queue.pop_front();
+        writer.writing = path;
+        lock.unlock();
+        const bool written = WriteTextFile(path, text, 1, 0, true);
+        text.clear();
+        text.shrink_to_fit();
+        lock.lock();
+        if (!written) writer.failed.push_back(path);
+        writer.writing.clear();
+        if (writer.queue.empty()) writer.idle.notify_all();
+    }
+}
+
+void QueueRecoveryWrite(const fs::path& path, std::wstring&& text) {
+    RecoveryWriter& writer = g_recoveryWriter;
+    std::lock_guard<std::mutex> lock(writer.mutex);
+    if (!writer.started) {
+        std::thread(RecoveryWriterThread).detach();
+        writer.started = true;
+    }
+    for (auto& pending : writer.queue) {
+        if (pending.first == path) {
+            pending.second = std::move(text);
+            return;
+        }
+    }
+    writer.queue.emplace_back(path, std::move(text));
+    writer.wake.notify_one();
+}
+
+// Waits for queued writes, so a synchronous snapshot or a deletion that
+// follows is not overtaken by an older background write.
+void FlushRecoveryWrites() {
+    RecoveryWriter& writer = g_recoveryWriter;
+    std::unique_lock<std::mutex> lock(writer.mutex);
+    writer.idle.wait(lock, [&] { return writer.queue.empty() && writer.writing.empty(); });
+}
+
+// Drops a pending write (the tab is closing) and waits out one in progress.
+void CancelRecoveryWrite(const fs::path& path) {
+    RecoveryWriter& writer = g_recoveryWriter;
+    std::unique_lock<std::mutex> lock(writer.mutex);
+    writer.queue.erase(std::remove_if(writer.queue.begin(), writer.queue.end(),
+        [&](const auto& pending) { return pending.first == path; }), writer.queue.end());
+    while (writer.writing == path) {
+        lock.unlock();
+        Sleep(5);
+        lock.lock();
+    }
+}
+
+std::vector<fs::path> TakeFailedRecoveryWrites() {
+    std::lock_guard<std::mutex> lock(g_recoveryWriter.mutex);
+    std::vector<fs::path> failed;
+    failed.swap(g_recoveryWriter.failed);
+    return failed;
+}
+
+constexpr LONG kBackgroundSnapshotChars = 1 << 20;
+
+// `background`: the autosave timer. A large document is then written on the
+// writer thread, and only once typing has paused for a few seconds (or at
+// least every 30 s). Explicit snapshots (exit, errors) are always immediate.
+bool SaveDocumentRecovery(TabDocument& document, bool background = false) {
+    if (document.deferredLoad) {
+        document.recoveryDirty = false;  // not read yet: its file or snapshot is still the text
+        return true;
+    }
     if (!document.recoveryDirty) {
+        return true;
+    }
+
+    const bool large = EditorTextLength(document.editor) >= kBackgroundSnapshotChars;
+    if (background && large) {
+        const ULONGLONG now = GetTickCount64();
+        if (now - document.lastEditTick < 3000 && now - document.lastSnapshotTick < 30000) return true;  // still dirty
+        // Snapshots always use UTF-8 BOM + CRLF (WriteTextFile converts the \r breaks).
+        QueueRecoveryWrite(document.snapshotPath, GetEditorRawText(document.editor));
+        document.lastSnapshotTick = now;
+        document.recoveryDirty = false;
         return true;
     }
 
     // Snapshots always use UTF-8 BOM + CRLF so recovery never depends on the
     // user's chosen save encoding (ANSI would silently drop characters).
-    const std::wstring text = GetWindowTextValue(document.editor);
+    const std::wstring text = large ? GetEditorRawText(document.editor) : GetWindowTextValue(document.editor);
     if (!WriteTextFile(document.snapshotPath, text, 1, 0, true)) {
         return false;
     }
 
+    document.lastSnapshotTick = GetTickCount64();
     document.recoveryDirty = false;
     return true;
 }
@@ -197,18 +319,31 @@ void ReportUnexpectedException(const char* what) {
 
 bool PersistAll(bool forceSnapshots) {
     bool success = true;
+    // A background snapshot that failed is taken again.
+    for (const fs::path& failed : TakeFailedRecoveryWrites()) {
+        for (TabDocument& document : g_app.documents) {
+            if (document.snapshotPath == failed) document.recoveryDirty = true;
+        }
+    }
     if (forceSnapshots) {
+        FlushRecoveryWrites();  // an older background write must not land after these
         for (TabDocument& document : g_app.documents) {
             document.recoveryDirty = true;
         }
     }
 
+    bool waiting = false;
     for (TabDocument& document : g_app.documents) {
-        success = SaveDocumentRecovery(document) && success;
+        success = SaveDocumentRecovery(document, !forceSnapshots) && success;
+        waiting = waiting || document.recoveryDirty;
     }
     success = SaveSessionFile() && success;
-    if (success) {
-        g_app.stateDirty = false;
+    if (forceSnapshots) {
+        FlushRecoveryWrites();
+        if (!TakeFailedRecoveryWrites().empty()) success = false;
+    }
+    if (success && !waiting) {
+        g_app.stateDirty = false;  // a large document waiting for a pause keeps the timer coming back
     }
     return success;
 }
@@ -252,17 +387,15 @@ bool TryAutoCloseCharacter(HWND editor, wchar_t character) {
     }
     CHARRANGE selection{};
     SendMessageW(editor, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
-    const std::wstring text = GetEditorRawText(editor);
-    if (selection.cpMin == selection.cpMax && selection.cpMin < static_cast<LONG>(text.size()) &&
-        text[static_cast<size_t>(selection.cpMin)] == closing && character != L'(' && character != L'[' && character != L'{') {
+    // Only the character after the caret and the selection are needed; never
+    // copy the whole document for one keystroke.
+    const std::wstring after = EditorTextRange(editor, selection.cpMax, selection.cpMax + 1);
+    if (selection.cpMin == selection.cpMax && !after.empty() &&
+        after[0] == closing && character != L'(' && character != L'[' && character != L'{') {
         SendMessageW(editor, EM_SETSEL, selection.cpMin + 1, selection.cpMin + 1);
         return true;
     }
-    std::wstring selected;
-    if (selection.cpMax > selection.cpMin) {
-        selected = text.substr(static_cast<size_t>(selection.cpMin),
-            static_cast<size_t>(selection.cpMax - selection.cpMin));
-    }
+    const std::wstring selected = EditorTextRange(editor, selection.cpMin, selection.cpMax);
     const std::wstring replacement = std::wstring(1, character) + selected + std::wstring(1, closing);
     const LONG start = selection.cpMin;
     SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(replacement.c_str()));
@@ -277,16 +410,15 @@ std::wstring SmartIndentForEnter(HWND editor) {
     CHARRANGE selection{};
     SendMessageW(editor, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
     if (selection.cpMin != selection.cpMax) return {};
-    const std::wstring text = GetEditorRawText(editor);
-    const LONG caret = std::clamp(selection.cpMin, 0L, static_cast<LONG>(text.size()));
+    const LONG caret = std::max(0L, selection.cpMin);
     const LRESULT lineNumber = SendMessageW(editor, EM_EXLINEFROMCHAR, 0, caret);
     const LONG lineStart = lineNumber >= 0
         ? static_cast<LONG>(SendMessageW(editor, EM_LINEINDEX, lineNumber, 0)) : 0;
     if (lineStart < 0 || lineStart > caret) return {};
 
-    size_t prefixEnd = static_cast<size_t>(caret - lineStart);
-    prefixEnd = std::min(prefixEnd, text.size() - static_cast<size_t>(lineStart));
-    std::wstring linePrefix = text.substr(static_cast<size_t>(lineStart), prefixEnd);
+    // Just this line up to the caret, and the character after it.
+    std::wstring linePrefix = EditorTextRange(editor, lineStart, caret);
+    const std::wstring nextText = EditorTextRange(editor, caret, caret + 1);
     size_t firstCode = 0;
     while (firstCode < linePrefix.size() && (linePrefix[firstCode] == L' ' || linePrefix[firstCode] == L'\t')) ++firstCode;
     std::wstring indent = linePrefix.substr(0, firstCode);
@@ -294,7 +426,7 @@ std::wstring SmartIndentForEnter(HWND editor) {
     size_t lastCode = linePrefix.size();
     while (lastCode > firstCode && iswspace(linePrefix[lastCode - 1])) --lastCode;
     const wchar_t previous = lastCode > firstCode ? linePrefix[lastCode - 1] : 0;
-    const wchar_t next = caret < static_cast<LONG>(text.size()) ? text[static_cast<size_t>(caret)] : 0;
+    const wchar_t next = nextText.empty() ? 0 : nextText[0];
     const bool opensBlock = previous == L'{' || previous == L'[' || previous == L'(';
     const bool closesBlock = next == L'}' || next == L']' || next == L')';
     if (closesBlock && lastCode == firstCode && indent.size() >= 4) indent.resize(indent.size() - 4);
@@ -414,6 +546,7 @@ LRESULT CALLBACK EditorProc(HWND editor, UINT message, WPARAM wParam, LPARAM lPa
         return 0;
     }
     if (message == WM_PASTE) {
+        if (PasteLargeClipboardText(editor)) return 0;
         SendMessageW(editor, EM_PASTESPECIAL, CF_UNICODETEXT, 0);
         return 0;
     }
@@ -822,33 +955,127 @@ void OpenCustomTopSpacingDialog() {
     SetMenuState();
 }
 
-struct EditorWideStream {
-    const wchar_t* data = nullptr;
-    size_t bytes = 0;
-    size_t offset = 0;
-};
+// Puts text into a document's (empty) editor and sets up everything derived
+// from it. Used for new tabs and for deferred tabs restored from the session.
+void LoadDocumentText(TabDocument& document, const std::wstring& text, bool modified) {
+    const bool largeFileMode = text.size() >= (8ull << 20);
+    document.largeFileMode = largeFileMode;
 
-DWORD CALLBACK StreamWideText(DWORD_PTR cookie, LPBYTE buffer, LONG requested, LONG* written) {
-    if (!written) return ERROR_INVALID_PARAMETER;
-    *written = 0;
-    auto* stream = reinterpret_cast<EditorWideStream*>(cookie);
-    if (!stream || !buffer || requested <= 0 || stream->offset >= stream->bytes) return 0;
-    const size_t remaining = stream->bytes - stream->offset;
-    const size_t count = std::min<size_t>(remaining, static_cast<size_t>(requested));
-    std::memcpy(buffer, reinterpret_cast<const BYTE*>(stream->data) + stream->offset, count);
-    stream->offset += count;
-    *written = static_cast<LONG>(count);
-    return 0;
+    // Loading a large buffer must not cause RichEdit to repaint or notify the
+    // parent for every internal insertion. Stream UTF-16 into the control so
+    // RichEdit can grow its document in bounded chunks instead of receiving a
+    // single multi-megabyte WM_SETTEXT payload. A control that already has a
+    // size (a deferred tab) is shrunk meanwhile: RichEdit lays text out as it
+    // arrives, which at full size more than doubles the time.
+    RECT placed{};
+    GetWindowRect(document.editor, &placed);
+    MapWindowPoints(nullptr, GetParent(document.editor), reinterpret_cast<POINT*>(&placed), 2);
+    const bool resized = placed.right - placed.left > 1 || placed.bottom - placed.top > 1;
+    StreamFocusGuard focus(document.editor);
+    if (resized) SetWindowPos(document.editor, nullptr, 0, 0, 1, 1, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(document.editor, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(document.editor, EM_SETEVENTMASK, 0, 0);
+    SendMessageW(document.editor, EM_SETLIMITTEXT, 0x7FFFFFFE, 0);
+    SendMessageW(document.editor, WM_SETFONT,
+        reinterpret_cast<WPARAM>(g_app.editorFont != nullptr
+            ? g_app.editorFont : GetStockObject(DEFAULT_GUI_FONT)), FALSE);
+    SendMessageW(document.editor, EM_SETMARGINS, EC_LEFTMARGIN, MAKELPARAM(Scale(kEditorTextMargin), 0));
+    // Format the empty document first and stream the text into it as a
+    // replacement of the (empty) selection, so the text takes that format as
+    // it arrives. Formatting afterwards walked every run and paragraph again:
+    // about 2 s at 20 MB, mostly the line spacing.
+    // Keep the selected Latin font, but allow RichEdit to choose a proper
+    // fallback face for CJK text instead of drawing replacement boxes.
+    ApplyEditorTheme(document.editor);
+    ApplyEditorTypography(document.editor);
+    ApplyEditorLineSpacing(document.editor);
+    ApplyWordWrap(document.editor);
+    SendMessageW(document.editor, EM_SETSEL, 0, -1);
+    {
+        // The streamed text takes the insertion point's format, and RichEdit
+        // moves that to a CJK font when a Chinese keyboard layout is active
+        // while the (empty) editor has focus, as a restored tab's has. Set it
+        // explicitly to the editor font.
+        LOGFONTW font{};
+        GetObjectW(g_app.editorFont != nullptr ? g_app.editorFont : GetStockObject(DEFAULT_GUI_FONT), sizeof(font), &font);
+        CHARFORMAT2W format{};
+        format.cbSize = sizeof(format);
+        format.dwMask = CFM_FACE | CFM_CHARSET | CFM_SIZE | CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD | CFM_ITALIC;
+        wcsncpy_s(format.szFaceName, font.lfFaceName, _TRUNCATE);
+        format.bCharSet = font.lfCharSet;
+        format.yHeight = static_cast<LONG>(std::max(1, g_app.fontSize) * 20);
+        format.crTextColor = EditorForeground();
+        format.crBackColor = EditorBackground();
+        format.dwEffects = 0;
+        SendMessageW(document.editor, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
+    }
+    // Never WM_SETTEXT here: for large text it runs for minutes (see
+    // StreamIntoEditor). The fallback is only for a stream that took nothing.
+    if (StreamIntoEditor(document.editor, text, true) == 0 && !text.empty()) {
+        SetWindowTextW(document.editor, text.c_str());
+        ApplyEditorTheme(document.editor);
+        ApplyEditorTypography(document.editor);
+        ApplyEditorLineSpacing(document.editor);
+    }
+    SendMessageW(document.editor, EM_SETSEL, 0, 0);
+    // RichEdit's undo journal can otherwise duplicate a large buffer for
+    // every edit. The document remains fully editable and is saved by the
+    // normal path; only the memory-heavy journal is disabled. (100 is
+    // RichEdit's default, for a reload that is no longer large.)
+    SendMessageW(document.editor, EM_SETUNDOLIMIT, largeFileMode ? 0 : 100, 0);
+    // Fold detection and content sniffing both scan the whole buffer. Large
+    // files intentionally stay in the lightweight plain-text path.
+    if (!largeFileMode) {
+        DetectFoldRegions(document);
+        if (LanguageFromPath(document.path) == kLanguagePlain) document.sniffedLanguage = SniffLanguage(text);
+    }
+    SendMessageW(document.editor, EM_EMPTYUNDOBUFFER, 0, 0);  // loading is not an undoable edit
+    SendMessageW(document.editor, EM_SETMODIFY, modified ? TRUE : FALSE, 0);
+    // The source text is already available here. Hashing and counting it avoids
+    // another full-sized copy from RichEdit during the load path.
+    document.textHash = HashText(text);
+    document.logicalLineCount = CountRealLines(text);
+    document.textLength = EditorTextLength(document.editor);
+    SendMessageW(document.editor, EM_SETEVENTMASK, 0, kEditorEventMask);
+    SendMessageW(document.editor, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(document.editor, nullptr, TRUE);
+    if (resized) SetWindowPos(document.editor, nullptr, 0, 0, placed.right - placed.left, placed.bottom - placed.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-bool StreamTextIntoEditor(HWND editor, std::wstring_view text) {
-    if (!editor) return false;
-    EditorWideStream stream{ text.data(), text.size() * sizeof(wchar_t), 0 };
-    EDITSTREAM editStream{};
-    editStream.dwCookie = reinterpret_cast<DWORD_PTR>(&stream);
-    editStream.pfnCallback = StreamWideText;
-    SendMessageW(editor, EM_STREAMIN, SF_TEXT | SF_UNICODE, reinterpret_cast<LPARAM>(&editStream));
-    return editStream.dwError == 0 && stream.offset == stream.bytes;
+// Reads a deferred tab's text now (see TabDocument::deferredLoad).
+void LoadDeferredDocument(TabDocument& document) {
+    if (!document.deferredLoad) return;
+    document.deferredLoad = false;  // first: the reads below must not come back here
+    HCURSOR previous = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    std::wstring text;
+    bool loaded = false;
+    if (document.deferredFromFile) {
+        int encoding = 0;
+        int lineEnding = 0;
+        loaded = ReadTextFile(document.deferredSource, text, &encoding, &lineEnding);
+        if (loaded) {
+            document.encoding = encoding;
+            document.lineEnding = lineEnding;
+            document.fileTimestamp = FileTimestamp(document.deferredSource);
+        }
+    } else {
+        loaded = ReadTextFile(document.deferredSource, text);
+    }
+    if (!loaded) {
+        MessageBoxW(g_app.window, (L"无法读取“" + document.title + L"”：\n" + document.deferredSource.wstring()).c_str(), kWindowTitle, MB_ICONWARNING);
+    }
+    LoadDocumentText(document, text, document.modified);
+    SetCursor(previous);
+}
+
+void EnsureEditorLoaded(HWND editor) {
+    if (!editor) return;
+    for (TabDocument& document : g_app.documents) {
+        if (document.editor == editor) {
+            if (document.deferredLoad) LoadDeferredDocument(document);
+            return;
+        }
+    }
 }
 
 int CreateDocument(std::wstring path, std::wstring title, std::wstring text,
@@ -905,55 +1132,7 @@ int CreateDocument(std::wstring path, std::wstring title, std::wstring text,
         g_editorProcs[document.editor] = oldEditorProc;
     }
 
-    const bool largeFileMode = text.size() >= (8ull << 20);
-    document.largeFileMode = largeFileMode;
-
-    // Loading a large buffer must not cause RichEdit to repaint or notify the
-    // parent for every internal insertion. Stream UTF-16 into the control so
-    // RichEdit can grow its document in bounded chunks instead of receiving a
-    // single multi-megabyte WM_SETTEXT payload.
-    SendMessageW(document.editor, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(document.editor, EM_SETEVENTMASK, 0, 0);
-    SendMessageW(document.editor, EM_SETLIMITTEXT, 0x7FFFFFFE, 0);
-    SendMessageW(document.editor, WM_SETFONT,
-        reinterpret_cast<WPARAM>(g_app.editorFont != nullptr
-            ? g_app.editorFont : GetStockObject(DEFAULT_GUI_FONT)), FALSE);
-    SendMessageW(document.editor, EM_SETMARGINS, EC_LEFTMARGIN, MAKELPARAM(Scale(kEditorTextMargin), 0));
-    // Keep the selected Latin font, but allow RichEdit to choose a proper
-    // fallback face for CJK text instead of drawing replacement boxes.
-    ApplyEditorTypography(document.editor);
-    if (!StreamTextIntoEditor(document.editor, text)) {
-        // Older RichEdit builds can reject SF_UNICODE. Keep a safe fallback
-        // for those systems, while retaining notifications and redraw off.
-        SetWindowTextW(document.editor, text.c_str());
-    }
-    // RichEdit resets the character format when text is loaded. Apply the
-    // theme while redraw is still disabled so the first paint is consistent.
-    ApplyEditorTheme(document.editor);
-    ApplyEditorTypography(document.editor);
-    ApplyEditorLineSpacing(document.editor);
-    ApplyWordWrap(document.editor);
-    if (largeFileMode) {
-        // RichEdit's undo journal can otherwise duplicate a large buffer for
-        // every edit. The document remains fully editable and is saved by the
-        // normal path; only the memory-heavy journal is disabled.
-        SendMessageW(document.editor, EM_SETUNDOLIMIT, 0, 0);
-    }
-    // Fold detection and content sniffing both scan the whole buffer. Large
-    // files intentionally stay in the lightweight plain-text path.
-    if (!largeFileMode) {
-        DetectFoldRegions(document);
-        if (LanguageFromPath(document.path) == kLanguagePlain) document.sniffedLanguage = SniffLanguage(text);
-    }
-    SendMessageW(document.editor, EM_EMPTYUNDOBUFFER, 0, 0);  // loading is not an undoable edit
-    SendMessageW(document.editor, EM_SETMODIFY, modified ? TRUE : FALSE, 0);
-    // The source text is already available here. Hashing and counting it avoids
-    // another full-sized copy from RichEdit during the load path.
-    document.textHash = HashText(text);
-    document.logicalLineCount = CountRealLines(text);
-    SendMessageW(document.editor, EM_SETEVENTMASK, 0, kEditorEventMask);
-    SendMessageW(document.editor, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(document.editor, nullptr, TRUE);
+    LoadDocumentText(document, text, modified);
     ShowWindow(document.editor, SW_HIDE);
 
     g_app.documents.push_back(std::move(document));
@@ -1138,7 +1317,13 @@ void RememberClosedTab(TabDocument& document) {
     ClosedTab closed;
     closed.path = document.path;
     closed.title = document.title;
-    closed.text = GetWindowTextValue(document.editor);
+    if (document.deferredLoad) {
+        // Never shown: read its text from where it would have been loaded,
+        // rather than loading it into the editor that is about to close.
+        if (!ReadTextFile(document.deferredSource, closed.text)) closed.text.clear();
+    } else {
+        closed.text = GetWindowTextValue(document.editor);
+    }
     closed.untitled = document.untitled;
     closed.modified = document.modified;
     closed.pinned = document.pinned;
@@ -1198,6 +1383,7 @@ bool CloseDocument(int index) {
     RememberClosedTab(document);
 
     const fs::path snapshot = document.snapshotPath;
+    CancelRecoveryWrite(snapshot);  // or a queued write would bring the file back
     DestroyWindow(document.editor);
     g_app.documents.erase(g_app.documents.begin() + index);
     if (g_app.tabs) InvalidateRect(g_app.tabs, nullptr, FALSE);
@@ -1704,11 +1890,41 @@ void LoadPersistedSession() {
     ApplyThemeToEditors(false);
 
     g_app.loading = true;
+    constexpr uintmax_t kDeferredLoadBytes = 2ull << 20;
     for (SessionEntry& entry : entries) {
         std::wstring text;
         bool haveText = false;
         std::error_code error;
         const bool hasFile = !entry.untitled && !entry.path.empty() && fs::exists(entry.path, error);
+        // Large tabs are read when first shown (the active one right after the
+        // window appears), so one big file no longer stalls every start.
+        {
+            const bool fromFile = !entry.modified && hasFile;
+            const fs::path source = fromFile ? fs::path(entry.path) : fs::path(entry.snapshot);
+            std::error_code sizeError;
+            const uintmax_t bytes = source.empty() ? 0 : fs::file_size(source, sizeError);
+            if (!sizeError && bytes >= kDeferredLoadBytes && entry.format.encoding >= 0 && entry.format.lineEnding >= 0) {
+                const int index = CreateDocument(entry.path, entry.title, {}, entry.untitled,
+                    entry.modified, entry.caret, entry.anchor, entry.firstLine, &entry.snapshot, entry.format);
+                if (index >= 0) {
+                    TabDocument& created = g_app.documents[static_cast<size_t>(index)];
+                    created.horizontalScroll = entry.horizontalScroll;
+                    created.pinned = entry.pinned;
+                    created.previewOpen = entry.previewOpen;
+                    created.bookmarks = std::move(entry.bookmarks);
+                    created.deferredLoad = true;
+                    created.deferredFromFile = fromFile;
+                    created.deferredSource = source;
+                    if (fromFile) created.fileTimestamp = FileTimestamp(source);
+                    // The snapshot must stay where the session says, or there is nothing to read later.
+                    if (!fromFile && !SamePath(created.snapshotPath, entry.snapshot)) {
+                        LoadDeferredDocument(created);
+                        created.recoveryDirty = true;
+                    }
+                }
+                continue;
+            }
+        }
         if (!entry.modified && hasFile) {
             // Nothing unsaved: the file on disk is the truth (it may have been
             // edited elsewhere since last time). Re-detect its format too.

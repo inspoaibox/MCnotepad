@@ -173,7 +173,7 @@ void ExecuteReplaceInFiles(const std::vector<bool>& checked, bool backup) {
             std::wstring text = file.after;
             std::replace(text.begin(), text.end(), L'\n', L'\r');
             SendMessageW(file.editor, EM_SETSEL, 0, -1);
-            SendMessageW(file.editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(text.c_str()));
+            ReplaceEditorSelection(file.editor, text);
             ++filesDone;
             replacementsDone += file.replacements;
             continue;

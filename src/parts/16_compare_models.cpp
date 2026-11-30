@@ -1262,7 +1262,7 @@ bool SaveCompareSide(CompareWindow& compare, int s) {
         }
         text = JoinLines(side.lines, L"\r");
         SendMessageW(side.editor, EM_SETSEL, 0, -1);
-        SendMessageW(side.editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(text.c_str()));
+        ReplaceEditorSelection(side.editor, text);
         side.sourceHash = HashText(GetEditorRawText(side.editor));
         side.dirty = false;
         RenderCompare(compare, true);

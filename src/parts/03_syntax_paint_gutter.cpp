@@ -398,7 +398,14 @@ constexpr UINT kHighlightDelayMs = 250;
 
 // Width needed for the active document's line numbers (at least 3 digits).
 int GutterWidthFor(HWND editor) {
-    const int lines = editor ? static_cast<int>(SendMessageW(editor, EM_GETLINECOUNT, 0, 0)) : 1;
+    // A large document's line count is known from loading and editing; asking
+    // RichEdit (EM_GETLINECOUNT) makes it lay out the whole document at once,
+    // 2-4 s at 20 MB, instead of in the background.
+    int lines = -1;
+    for (const TabDocument& document : g_app.documents) {
+        if (document.editor == editor && document.largeFileMode) lines = document.logicalLineCount;
+    }
+    if (lines < 0) lines = editor ? static_cast<int>(SendMessageW(editor, EM_GETLINECOUNT, 0, 0)) : 1;
     int digits = 3;
     for (int value = lines; value >= 1000; value /= 10) ++digits;
     HDC dc = GetDC(g_app.window);
@@ -417,6 +424,29 @@ bool HasBookmark(const TabDocument& document, int line) {
 
 int CountRealLines(const std::wstring& text) {
     return 1 + static_cast<int>(std::count(text.begin(), text.end(), L'\r'));
+}
+
+bool LargeDocumentLinesAreFast(const TabDocument& document) {
+    return document.largeFileMode && !g_app.wordWrap;
+}
+
+// 1-based real line of a character position in a large document.
+int LargeDocumentLineOf(const TabDocument& document, LONG position) {
+    if (LargeDocumentLinesAreFast(document)) {
+        return 1 + static_cast<int>(SendMessageW(document.editor, EM_EXLINEFROMCHAR, 0, position));
+    }
+    TextDocumentRef tom(document.editor);
+    return tom ? static_cast<int>(tom.ParagraphIndex(position)) : 1;
+}
+
+// Real line count; logicalLineCount < 0 means "not counted since the last edit".
+int DocumentLineCount(TabDocument& document) {
+    if (document.logicalLineCount < 0) {
+        document.logicalLineCount = document.largeFileMode
+            ? LargeDocumentLineOf(document, EditorTextLength(document.editor))
+            : CountRealLines(GetEditorRawText(document.editor));
+    }
+    return document.logicalLineCount;
 }
 
 // Lines were inserted or removed: bookmarks below the edit move with their text.
@@ -438,7 +468,8 @@ void ShiftBookmarksForEdit(TabDocument& document, int newLineCount, int caretLin
 }
 
 void NormalizeBookmarks(TabDocument& document) {
-    const int lineCount = document.editor ? document.logicalLineCount : 1;
+    if (document.bookmarks.empty()) return;
+    const int lineCount = document.editor ? DocumentLineCount(document) : 1;
     document.bookmarks.erase(std::remove_if(document.bookmarks.begin(), document.bookmarks.end(),
         [lineCount](int line) { return line < 1 || line > lineCount; }), document.bookmarks.end());
     std::sort(document.bookmarks.begin(), document.bookmarks.end());
@@ -813,6 +844,7 @@ void DrawComboItem(const DRAWITEMSTRUCT& item) {
 }
 
 std::wstring GetWindowTextValue(HWND window) {
+    EnsureEditorLoaded(window);
     const int length = GetWindowTextLengthW(window);
     if (length <= 0) {
         return {};

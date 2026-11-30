@@ -1271,6 +1271,11 @@ void CaretInfo(const TabDocument& document, int& line, int& column, int& selecte
         line = 1 + static_cast<int>(std::count(cached.begin(), caret, L'\r'));
         const size_t previousBreak = selection.cpMax > 0 ? cached.rfind(L'\r', static_cast<size_t>(selection.cpMax) - 1) : std::wstring::npos;
         lineStart = previousBreak == std::wstring::npos ? 0 : static_cast<LONG>(previousBreak) + 1;
+    } else if (LargeDocumentLinesAreFast(document)) {
+        // Large file without word wrap: RichEdit's line index is the real line.
+        const LRESULT lineIndex = SendMessageW(document.editor, EM_EXLINEFROMCHAR, 0, selection.cpMax);
+        lineStart = static_cast<LONG>(SendMessageW(document.editor, EM_LINEINDEX, lineIndex, 0));
+        line = static_cast<int>(lineIndex) + 1;
     } else if (tom) {
         line = static_cast<int>(tom.ParagraphIndex(selection.cpMax));
         lineStart = tom.ParagraphStart(selection.cpMax);

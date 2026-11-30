@@ -821,6 +821,7 @@ std::wstring GetEditorRawText(HWND editor);
 // Text exactly as RichEdit stores it (one character per line break), so string
 // offsets match RichEdit character positions.
 std::wstring GetEditorRawText(HWND editor) {
+    EnsureEditorLoaded(editor);
     GETTEXTLENGTHEX lengthQuery{GTL_NUMCHARS | GTL_PRECISE, 1200};
     const LRESULT length = SendMessageW(editor, EM_GETTEXTLENGTHEX,
         reinterpret_cast<WPARAM>(&lengthQuery), 0);
@@ -834,6 +835,144 @@ std::wstring GetEditorRawText(HWND editor) {
         reinterpret_cast<WPARAM>(&query), reinterpret_cast<LPARAM>(text.data()));
     text.resize(static_cast<size_t>(std::max<LRESULT>(0, copied)));
     return text;
+}
+
+// ---- Large text into RichEdit -------------------------------------------------------------
+// EM_STREAMIN is the only fast way to put a lot of text into RichEdit: 20 MB
+// takes about 4 s, while EM_REPLACESEL, WM_SETTEXT and EM_SETTEXTEX with the
+// same text run for about 6 minutes (measured on Windows 11), with the window
+// "not responding" all along. Everything that can insert large text uses
+// these helpers.
+struct EditorWideStream {
+    const wchar_t* data = nullptr;
+    size_t bytes = 0;
+    size_t offset = 0;
+};
+
+DWORD CALLBACK StreamWideText(DWORD_PTR cookie, LPBYTE buffer, LONG requested, LONG* written) {
+    if (!written) return ERROR_INVALID_PARAMETER;
+    *written = 0;
+    auto* stream = reinterpret_cast<EditorWideStream*>(cookie);
+    if (!stream || !buffer || requested <= 0 || stream->offset >= stream->bytes) return 0;
+    const size_t count = std::min<size_t>(stream->bytes - stream->offset, static_cast<size_t>(requested));
+    std::memcpy(buffer, reinterpret_cast<const BYTE*>(stream->data) + stream->offset, count);
+    stream->offset += count;
+    *written = static_cast<LONG>(count);
+    return 0;
+}
+
+// Streams text in; with SFF_SELECTION it replaces the selection like
+// EM_REPLACESEL (one undo step, the selection's formatting), otherwise it
+// replaces the whole document. Returns how much of the text went in.
+size_t StreamIntoEditor(HWND editor, std::wstring_view text, bool selection) {
+    EditorWideStream stream{text.data(), text.size() * sizeof(wchar_t), 0};
+    EDITSTREAM editStream{};
+    editStream.dwCookie = reinterpret_cast<DWORD_PTR>(&stream);
+    editStream.pfnCallback = StreamWideText;
+    SendMessageW(editor, EM_STREAMIN, SF_TEXT | SF_UNICODE | (selection ? SFF_SELECTION : 0), reinterpret_cast<LPARAM>(&editStream));
+    return stream.offset / sizeof(wchar_t);
+}
+
+constexpr size_t kStreamedInsertChars = 64 * 1024;
+
+// While an editor with keyboard focus receives streamed text, RichEdit tags
+// it with the active keyboard's language, so with a Chinese layout Latin text
+// ends up in a CJK (proportional) font. Focus is parked on the parent meanwhile.
+class StreamFocusGuard {
+public:
+    explicit StreamFocusGuard(HWND editor) : editor_(GetFocus() == editor ? editor : nullptr) {
+        if (editor_) SetFocus(GetParent(editor_));
+    }
+    ~StreamFocusGuard() {
+        if (editor_) SetFocus(editor_);
+    }
+    StreamFocusGuard(const StreamFocusGuard&) = delete;
+    StreamFocusGuard& operator=(const StreamFocusGuard&) = delete;
+private:
+    HWND editor_;
+};
+
+// EM_REPLACESEL(TRUE, text) that stays fast for large text.
+void ReplaceEditorSelection(HWND editor, std::wstring_view text) {
+    if (!editor) return;
+    if (text.size() >= kStreamedInsertChars) {
+        // The whole text of a large-file tab (Replace All, a tool replacing
+        // everything): it has no undo anyway, so empty it and load as when
+        // opening, about half the time of replacing in place.
+        CHARRANGE selection{};
+        SendMessageW(editor, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+        for (TabDocument& document : g_app.documents) {
+            if (document.editor != editor || !document.largeFileMode) continue;
+            if (selection.cpMin != 0 || selection.cpMax < EditorTextLength(editor)) break;
+            const LRESULT mask = SendMessageW(editor, EM_SETEVENTMASK, 0, 0);
+            {
+                StreamFocusGuard focus(editor);
+                SetWindowTextW(editor, L"");
+                LoadDocumentText(document, std::wstring(text), true);
+            }
+            SendMessageW(editor, EM_SETEVENTMASK, 0, mask);
+            document.textLength = -1;  // so the EN_CHANGE below counts as an edit
+            if ((mask & ENM_CHANGE) != 0) {
+                // Posted: handling it makes RichEdit lay out the whole new text
+                // (seconds at 20 MB); done after this call returns, the window
+                // gets a chance to answer in between.
+                PostMessageW(GetParent(editor), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(editor), EN_CHANGE), reinterpret_cast<LPARAM>(editor));
+            }
+            return;
+        }
+        // Like loading a file: no repaint or notification per streamed chunk
+        // (that alone made a 20 MB paste take 10-20 s instead of about 4 s),
+        // then one EN_CHANGE for the whole insertion.
+        StreamFocusGuard focus(editor);
+        SendMessageW(editor, WM_SETREDRAW, FALSE, 0);
+        const LRESULT mask = SendMessageW(editor, EM_SETEVENTMASK, 0, 0);
+        // RichEdit lays text out as it arrives, and a full-size control makes
+        // that cost more than the insertion itself (20 MB: about 10 s, against
+        // about 4 s at 1x1). Shrink it while streaming, with the parent's
+        // painting held so nothing flashes, then put it back.
+        HWND parent = GetParent(editor);
+        RECT rect{};
+        GetWindowRect(editor, &rect);
+        MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&rect), 2);
+        SendMessageW(parent, WM_SETREDRAW, FALSE, 0);
+        SetWindowPos(editor, nullptr, 0, 0, 1, 1, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        const size_t inserted = StreamIntoEditor(editor, text, true);
+        SetWindowPos(editor, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(parent, WM_SETREDRAW, TRUE, 0);
+        SendMessageW(editor, EM_SETEVENTMASK, 0, mask);
+        SendMessageW(editor, WM_SETREDRAW, TRUE, 0);
+        RedrawWindow(parent, nullptr, nullptr, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
+        if (inserted > 0) {
+            if ((mask & ENM_CHANGE) != 0) {
+                SendMessageW(GetParent(editor), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(editor), EN_CHANGE), reinterpret_cast<LPARAM>(editor));
+            }
+            return;  // only fall back when nothing went in, so text is never inserted twice
+        }
+    }
+    const std::wstring copy(text);
+    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(copy.c_str()));
+}
+
+// Pastes the clipboard's text through ReplaceEditorSelection when it is
+// large; returns false to leave small pastes to RichEdit (EM_PASTESPECIAL).
+bool PasteLargeClipboardText(HWND editor) {
+    if ((GetWindowLongW(editor, GWL_STYLE) & ES_READONLY) != 0) return false;
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(editor)) return false;
+    std::wstring text;
+    if (HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+        if (const auto* chars = static_cast<const wchar_t*>(GlobalLock(data))) {
+            const size_t capacity = GlobalSize(data) / sizeof(wchar_t);
+            if (capacity >= kStreamedInsertChars) text.assign(chars, wcsnlen(chars, capacity));
+            GlobalUnlock(data);
+        }
+    }
+    CloseClipboard();
+    if (text.size() < kStreamedInsertChars) return false;
+    HCURSOR previous = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    ReplaceEditorSelection(editor, text);
+    SendMessageW(editor, EM_SCROLLCARET, 0, 0);
+    SetCursor(previous);
+    return true;
 }
 
 std::wstring LowerInvariantSyntax(std::wstring_view text) {

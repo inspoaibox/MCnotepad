@@ -687,7 +687,7 @@ void PrefixSuffixApply(PrefixSuffixDialogState& state) {
         if (item.text == source) continue;
         TabDocument& document = g_app.documents[static_cast<size_t>(index)];
         SendMessageW(document.editor, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&range));
-        SendMessageW(document.editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(item.text.c_str()));
+        ReplaceEditorSelection(document.editor, item.text);
         { const std::wstring loaded = GetEditorRawText(document.editor); document.textHash = HashText(loaded); document.logicalLineCount = CountRealLines(loaded); }
         document.modified = true;
         document.syntaxStale = true;

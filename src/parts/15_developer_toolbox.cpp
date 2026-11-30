@@ -653,7 +653,7 @@ void ToolboxApplyToEditor() {
         text += output[i] == L'\n' ? L'\r' : output[i];
     }
     SendMessageW(g_toolbox.follow, BM_SETCHECK, BST_UNCHECKED, 0);  // keep the result from replacing the input
-    SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(text.c_str()));
+    ReplaceEditorSelection(editor, text);
     SetFocus(editor);
     ShowNotice(L"已替换选中内容（可用 Ctrl+Z 撤销）；“跟随选中”已暂停");
 }
