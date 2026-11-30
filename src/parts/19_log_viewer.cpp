@@ -872,7 +872,7 @@ bool OpenLogViewer(const std::wstring& path) {
     if (log->size >= 2 && ((static_cast<unsigned char>(log->data[0]) == 0xFF && static_cast<unsigned char>(log->data[1]) == 0xFE) ||
                            (static_cast<unsigned char>(log->data[0]) == 0xFE && static_cast<unsigned char>(log->data[1]) == 0xFF))) {
         CloseLogFile(*log);
-        MessageBoxW(g_app.window, L"日志查看器暂不支持 UTF-16 编码的文件，请在编辑器中打开。", kWindowTitle, MB_ICONINFORMATION);
+        MessageBoxW(g_app.window, L"日志查看器暂不支持 UTF-16 编码的超大文件，请先转换为 UTF-8 或 ANSI。", kWindowTitle, MB_ICONINFORMATION);
         return false;
     }
     // UTF-8 unless the start of the file is not valid UTF-8.

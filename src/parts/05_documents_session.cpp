@@ -1060,9 +1060,21 @@ bool OpenFileInNewTab(const fs::path& path) {
 
     std::error_code sizeError;
     const uintmax_t bytes = fs::file_size(path, sizeError);
-    if (!sizeError && bytes > (100ull << 20)) {
-        const std::wstring question = L"“" + path.filename().wstring() + L"”有 " + std::to_wstring(bytes >> 20) +
-            L" MB。\n\n是：用日志查看器打开（只读，不整体载入内存，支持筛选和实时跟踪）\n否：进入大文件编辑模式（关闭内存密集型撤销，仍可编辑和保存）";
+    constexpr uintmax_t kLargeFilePromptLimit = 100ull << 20;
+    constexpr uintmax_t kLargeFileHardLimit = 512ull << 20;
+    wchar_t sizeBuffer[64]{};
+    if (bytes >= (1ull << 30)) swprintf_s(sizeBuffer, L"%.1f GB", bytes / static_cast<double>(1ull << 30));
+    else swprintf_s(sizeBuffer, L"%.1f MB", bytes / static_cast<double>(1ull << 20));
+    const std::wstring sizeText = sizeBuffer;
+    if (!sizeError && bytes >= kLargeFileHardLimit) {
+        const std::wstring message = L"“" + path.filename().wstring() + L"”有 " + sizeText +
+            L"。\n\n该文件将使用大文件查看器打开。查看器采用文件映射和后台索引，不会把整个文件载入编辑器内存。\n\n大文件查看器为只读模式，支持筛选、关键字匹配、复制和实时跟踪。";
+        MessageBoxW(g_app.window, message.c_str(), kWindowTitle, MB_OK | MB_ICONINFORMATION);
+        return OpenLogViewer(path.wstring());
+    }
+    if (!sizeError && bytes > kLargeFilePromptLimit) {
+        const std::wstring question = L"“" + path.filename().wstring() + L"”有 " + sizeText +
+            L"。\n\n是：用大文件查看器打开（只读，不整体载入内存，支持筛选和实时跟踪）\n否：进入大文件编辑模式（适合几百 MB 以内的文件）";
         const int choice = MessageBoxW(g_app.window, question.c_str(), kWindowTitle, MB_YESNOCANCEL | MB_ICONQUESTION);
         if (choice == IDCANCEL) return false;
         if (choice == IDYES) return OpenLogViewer(path.wstring());
