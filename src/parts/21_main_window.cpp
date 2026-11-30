@@ -912,16 +912,19 @@ int RunSelfTests() {
     // The bundled programming fonts load (they are copied next to the exe).
     {
         LoadBundledFonts();
-        failures += expect(g_bundledFonts.size() >= 10 && IsBundledFont(L"JetBrains Mono") && IsBundledFont(L"Fira Code"));
+        failures += expect(g_bundledFonts.size() >= 11 && IsBundledFont(L"JetBrains Mono") && IsBundledFont(L"Fira Code") &&
+            IsBundledFont(L"Helix Mono"));
         HDC dc = GetDC(nullptr);
-        HFONT font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Maple Mono");
-        HGDIOBJ previous = SelectObject(dc, font);
-        wchar_t face[LF_FACESIZE]{};
-        GetTextFaceW(dc, LF_FACESIZE, face);
-        failures += expect(std::wstring(face) == L"Maple Mono");  // really used, not a substitute
-        SelectObject(dc, previous);
-        DeleteObject(font);
+        for (const wchar_t* family : {L"Maple Mono", L"Helix Mono"}) {
+            HFONT font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, family);
+            HGDIOBJ previous = SelectObject(dc, font);
+            wchar_t face[LF_FACESIZE]{};
+            GetTextFaceW(dc, LF_FACESIZE, face);
+            failures += expect(std::wstring(face) == family);  // really used, not a substitute
+            SelectObject(dc, previous);
+            DeleteObject(font);
+        }
         ReleaseDC(nullptr, dc);
     }
     // An exception escaping a window procedure is caught, not fatal.

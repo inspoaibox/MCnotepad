@@ -27,4 +27,5 @@ Bundled programming fonts (resources/fonts/<family>/, each with its license file
 - Inconsolata 3 - The Inconsolata Project Authors - SIL Open Font License 1.1
 - Ubuntu Mono - Canonical - Ubuntu Font Licence 1.0
 - Maple Mono 7.9 - subframe7536 - SIL Open Font License 1.1
+- Helix Mono 1.0 - HelixDB (based on JetBrains Mono 2.304) - SIL Open Font License 1.1
 The fonts are unmodified and are loaded privately by MCnotepad; they are not installed into Windows.
