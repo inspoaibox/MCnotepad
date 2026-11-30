@@ -822,6 +822,35 @@ void OpenCustomTopSpacingDialog() {
     SetMenuState();
 }
 
+struct EditorWideStream {
+    const wchar_t* data = nullptr;
+    size_t bytes = 0;
+    size_t offset = 0;
+};
+
+DWORD CALLBACK StreamWideText(DWORD_PTR cookie, LPBYTE buffer, LONG requested, LONG* written) {
+    if (!written) return ERROR_INVALID_PARAMETER;
+    *written = 0;
+    auto* stream = reinterpret_cast<EditorWideStream*>(cookie);
+    if (!stream || !buffer || requested <= 0 || stream->offset >= stream->bytes) return 0;
+    const size_t remaining = stream->bytes - stream->offset;
+    const size_t count = std::min<size_t>(remaining, static_cast<size_t>(requested));
+    std::memcpy(buffer, reinterpret_cast<const BYTE*>(stream->data) + stream->offset, count);
+    stream->offset += count;
+    *written = static_cast<LONG>(count);
+    return 0;
+}
+
+bool StreamTextIntoEditor(HWND editor, std::wstring_view text) {
+    if (!editor) return false;
+    EditorWideStream stream{ text.data(), text.size() * sizeof(wchar_t), 0 };
+    EDITSTREAM editStream{};
+    editStream.dwCookie = reinterpret_cast<DWORD_PTR>(&stream);
+    editStream.pfnCallback = StreamWideText;
+    SendMessageW(editor, EM_STREAMIN, SF_TEXT | SF_UNICODE, reinterpret_cast<LPARAM>(&editStream));
+    return editStream.dwError == 0 && stream.offset == stream.bytes;
+}
+
 int CreateDocument(std::wstring path, std::wstring title, std::wstring text,
     bool untitled, bool modified, int64_t caret, int64_t anchor, int firstVisibleLine,
     const fs::path* explicitSnapshot = nullptr, const DocumentFormat& format = {}) {
@@ -876,38 +905,55 @@ int CreateDocument(std::wstring path, std::wstring title, std::wstring text,
         g_editorProcs[document.editor] = oldEditorProc;
     }
 
+    const bool largeFileMode = text.size() >= (8ull << 20);
+    document.largeFileMode = largeFileMode;
+
+    // Loading a large buffer must not cause RichEdit to repaint or notify the
+    // parent for every internal insertion. Stream UTF-16 into the control so
+    // RichEdit can grow its document in bounded chunks instead of receiving a
+    // single multi-megabyte WM_SETTEXT payload.
+    SendMessageW(document.editor, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(document.editor, EM_SETEVENTMASK, 0, 0);
     SendMessageW(document.editor, EM_SETLIMITTEXT, 0x7FFFFFFE, 0);
     SendMessageW(document.editor, WM_SETFONT,
         reinterpret_cast<WPARAM>(g_app.editorFont != nullptr
-            ? g_app.editorFont : GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+            ? g_app.editorFont : GetStockObject(DEFAULT_GUI_FONT)), FALSE);
     SendMessageW(document.editor, EM_SETMARGINS, EC_LEFTMARGIN, MAKELPARAM(Scale(kEditorTextMargin), 0));
     // Keep the selected Latin font, but allow RichEdit to choose a proper
     // fallback face for CJK text instead of drawing replacement boxes.
     ApplyEditorTypography(document.editor);
-    SetWindowTextW(document.editor, text.c_str());
-    // RichEdit resets the character format when WM_SETTEXT/SetWindowText is
-    // applied.  Set the theme after loading the document so dark-theme text
-    // does not fall back to the RichEdit default black foreground.
+    if (!StreamTextIntoEditor(document.editor, text)) {
+        // Older RichEdit builds can reject SF_UNICODE. Keep a safe fallback
+        // for those systems, while retaining notifications and redraw off.
+        SetWindowTextW(document.editor, text.c_str());
+    }
+    // RichEdit resets the character format when text is loaded. Apply the
+    // theme while redraw is still disabled so the first paint is consistent.
     ApplyEditorTheme(document.editor);
     ApplyEditorTypography(document.editor);
     ApplyEditorLineSpacing(document.editor);
     ApplyWordWrap(document.editor);
-    document.largeFileMode = text.size() >= (8ull << 20);
-    if (document.largeFileMode) {
+    if (largeFileMode) {
         // RichEdit's undo journal can otherwise duplicate a large buffer for
         // every edit. The document remains fully editable and is saved by the
         // normal path; only the memory-heavy journal is disabled.
         SendMessageW(document.editor, EM_SETUNDOLIMIT, 0, 0);
     }
-    DetectFoldRegions(document);
-    if (LanguageFromPath(document.path) == kLanguagePlain) document.sniffedLanguage = SniffLanguage(text);
-    // Colours are painted when the tab is shown (only the visible part).
+    // Fold detection and content sniffing both scan the whole buffer. Large
+    // files intentionally stay in the lightweight plain-text path.
+    if (!largeFileMode) {
+        DetectFoldRegions(document);
+        if (LanguageFromPath(document.path) == kLanguagePlain) document.sniffedLanguage = SniffLanguage(text);
+    }
     SendMessageW(document.editor, EM_EMPTYUNDOBUFFER, 0, 0);  // loading is not an undoable edit
     SendMessageW(document.editor, EM_SETMODIFY, modified ? TRUE : FALSE, 0);
-    // Enable change/scroll notifications only after the initial text is in,
-    // so loading a file does not mark it as modified.
-    { const std::wstring loaded = GetEditorRawText(document.editor); document.textHash = HashText(loaded); document.logicalLineCount = CountRealLines(loaded); }
+    // The source text is already available here. Hashing and counting it avoids
+    // another full-sized copy from RichEdit during the load path.
+    document.textHash = HashText(text);
+    document.logicalLineCount = CountRealLines(text);
     SendMessageW(document.editor, EM_SETEVENTMASK, 0, kEditorEventMask);
+    SendMessageW(document.editor, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(document.editor, nullptr, TRUE);
     ShowWindow(document.editor, SW_HIDE);
 
     g_app.documents.push_back(std::move(document));
