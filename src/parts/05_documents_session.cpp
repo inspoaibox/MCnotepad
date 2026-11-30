@@ -1085,7 +1085,8 @@ bool OpenFileInNewTab(const fs::path& path) {
     if (index < 0) {
         return false;
     }
-    if (g_app.previewAutoOpen && IsPreviewable(g_app.documents[static_cast<size_t>(index)])) {
+    if (g_app.previewAutoOpen && !g_app.documents[static_cast<size_t>(index)].largeFileMode &&
+        IsPreviewable(g_app.documents[static_cast<size_t>(index)])) {
         g_app.documents[static_cast<size_t>(index)].previewOpen = true;
     }
     SelectTab(index);

@@ -378,6 +378,14 @@ void CreatePreviewWebView() {
 void RenderPreview(bool forceReload) {
     TabDocument* document = ActiveDocument();
     if (!document || !PreviewVisible()) return;
+    if (document->largeFileMode) {
+        // A large document must remain responsive even when a previous session
+        // restored its preview flag. The preview pane is intentionally closed
+        // before any WebView2 work or full-text conversion can start.
+        document->previewOpen = false;
+        UpdatePreviewForActiveTab();
+        return;
+    }
     const PreviewKind kind = PreviewKindFor(*document);
     if (kind == PreviewKind::None) return;
     if (!g_preview.webview) {
@@ -532,7 +540,8 @@ void EnsurePreviewPane() {
 // is Markdown / HTML / SVG.
 void UpdatePreviewForActiveTab() {
     const TabDocument* document = ActiveDocument();
-    const bool want = document && document->previewOpen && PreviewKindFor(*document) != PreviewKind::None;
+    const bool want = document && !document->largeFileMode && document->previewOpen &&
+        PreviewKindFor(*document) != PreviewKind::None;
     if (want) EnsurePreviewPane();
     const bool was = PreviewVisible();
     if (g_preview.pane) ShowWindow(g_preview.pane, want ? SW_SHOW : SW_HIDE);
@@ -562,7 +571,10 @@ void PreviewOnTextChanged(HWND editor) {
         if (before != document.sniffedLanguage) InvalidateToolbar();
         break;
     }
-    if (PreviewVisible() && ActiveEditor() == editor) SetTimer(g_app.window, kTimerPreview, kPreviewDelayMs, nullptr);
+    if (PreviewVisible() && ActiveEditor() == editor) {
+        const TabDocument* document = ActiveDocument();
+        if (!document || !document->largeFileMode) SetTimer(g_app.window, kTimerPreview, kPreviewDelayMs, nullptr);
+    }
 }
 
 // The editor scrolled: move the preview to the same relative position.
