@@ -13,6 +13,7 @@
 #include "parts/02_syntax_lexer.cpp"  // Syntax highlighting: language specs and lexer
 #include "parts/03_syntax_paint_gutter.cpp"  // Applying colours, bracket match, bookmarks, line-number gutter, string helpers
 #include "parts/04_files_encoding.cpp"  // Data folder, file I/O, atomic save, encoding and language detection
+#include "parts/04a_completion.cpp"  // Autocomplete and snippets
 #include "parts/05_documents_session.cpp"  // Layout, session, editor window procedure, tabs and documents
 #include "parts/06_find_settings.cpp"  // Find/replace in a document, shortcuts, fonts, tray, preferences, external changes
 #include "parts/07_goto_format_run.cpp"  // Go to line, JSON/CSS/JS formatting, Markdown conversion, run current file

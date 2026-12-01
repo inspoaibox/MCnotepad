@@ -279,6 +279,7 @@ bool SaveSessionFile() {
            << g_app.lineEndingIndex << '\t'
            << (g_app.showWhitespace ? 1 : 0) << '\t'
            << (g_app.showIndentGuides ? 1 : 0) << "\n";
+    output << "COMPLETION\t" << (g_app.autoComplete ? 1 : 0) << "\n";
     output << "TOOLBOX\t" << (g_app.toolboxVisible ? 1 : 0) << '\t' << g_app.toolboxWidth << '\t' << g_app.toolboxMask << '\t' << g_app.toolboxTool << "\t3\n";
     if (!g_app.recentSymbols.empty()) output << "RECENT_SYMBOLS\t" << HexEncode(WideToUtf8(g_app.recentSymbols)) << "\n";
     output << "PREFERENCES\t" << (g_app.launchAtStartup ? 1 : 0) << '\t'
@@ -561,6 +562,12 @@ void DrawEditorGuides(HWND editor) {
 LRESULT CALLBACK EditorProc(HWND editor, UINT message, WPARAM wParam, LPARAM lParam) {
     const auto oldIt = g_editorProcs.find(editor);
     const WNDPROC oldProc = oldIt != g_editorProcs.end() ? oldIt->second : nullptr;
+    // The completion list and snippet placeholders take Tab, Enter, Esc and the arrows first.
+    if (message == WM_KEYDOWN || message == WM_CHAR) {
+        const int completion = CompletionHandleKey(editor, message, wParam);
+        if (completion == 1) return 0;
+        if (completion == 2 && oldProc) return CallWindowProcW(oldProc, editor, message, wParam, lParam);
+    }
     if (message != WM_PASTE) {
         LRESULT answered = 0;
         if (SciHandleRichEditMessage(editor, message, wParam, lParam, answered)) return answered;
@@ -854,6 +861,7 @@ void ApplyScintillaStyles(HWND editor) {
     Sci(editor, SCI_STYLESETBACK, STYLE_LINENUMBER, palette.gutterBackground);
     Sci(editor, SCI_STYLESETFORE, STYLE_BRACELIGHT, palette.editorText);
     Sci(editor, SCI_STYLESETBACK, STYLE_BRACELIGHT, BracketMatchHighlightColor());
+    ApplyCompletionColors(editor);
     Sci(editor, SCI_STYLESETFORE, STYLE_INDENTGUIDE, Blend(palette.editorBackground, palette.gutterText, 45));
     Sci(editor, SCI_SETCARETFORE, palette.editorText);
     Sci(editor, SCI_SETCARETLINEBACK, CurrentLineHighlightColor());
@@ -1671,6 +1679,7 @@ bool CloseDocument(int index) {
 
     const fs::path snapshot = document.snapshotPath;
     CancelRecoveryWrite(snapshot);  // or a queued write would bring the file back
+    CompletionEditorClosed(document.editor);
     DestroyWindow(document.editor);
     g_app.documents.erase(g_app.documents.begin() + index);
     if (g_app.tabs) InvalidateRect(g_app.tabs, nullptr, FALSE);
@@ -1790,6 +1799,7 @@ void SetMenuState() {
         (g_app.showWhitespace ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(menu, kIdViewIndentGuides, MF_BYCOMMAND |
         (g_app.showIndentGuides ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(menu, kIdToggleCompletion, MF_BYCOMMAND | (g_app.autoComplete ? MF_CHECKED : MF_UNCHECKED));
     if (g_app.lineSpacingMenu) {
         for (int id = kIdLineSpacingSingle; id <= kIdLineSpacingCustom; ++id) {
             CheckMenuItem(g_app.lineSpacingMenu, id, MF_BYCOMMAND | MF_UNCHECKED);
@@ -1857,6 +1867,8 @@ HMENU CreateApplicationMenu() {
     AppendMenuW(edit, MF_STRING, kIdMacroToggle, L"开始/停止宏录制");
     AppendMenuW(edit, MF_STRING, kIdMacroPlay, L"播放最近宏");
     AppendMenuW(edit, MF_STRING, kIdMacroClear, L"清除最近宏");
+    AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(edit, MF_STRING, kIdEditComplete, L"显示补全列表\tCtrl+J");
     AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
     AppendTextToolMenus(edit);
     AppendMenuW(batch, MF_STRING, kIdPrefixSuffix, L"前缀与后缀...\tCtrl+Alt+P");
@@ -1948,6 +1960,9 @@ HMENU CreateApplicationMenu() {
     g_app.themeMenu = theme;
     AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(theme), L"主题");
     AppendMenuW(settings, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(settings, MF_STRING, kIdToggleCompletion, L"自动补全与代码片段");
+    AppendMenuW(settings, MF_STRING, kIdEditSnippets, L"编辑代码片段...");
+    AppendMenuW(settings, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(settings, MF_STRING, kIdToolbarSettings, L"偏好设置...\tCtrl+,");
     AppendMenuW(settings, MF_STRING, kIdSettingsShortcuts, L"快捷键设置...\tCtrl+K");
     AppendMenuW(help, MF_STRING, kIdHelpAbout, L"关于 MCnotepad");
@@ -2034,6 +2049,10 @@ void LoadPersistedSession() {
             ParseInt(parts[1], activeIndex);
         } else if (parts[0] == "THEME" && parts.size() >= 2) {
             ParseInt(parts[1], persistedTheme);
+        } else if (parts[0] == "COMPLETION" && parts.size() >= 2) {
+            int value = 1;
+            ParseInt(parts[1], value);
+            g_app.autoComplete = value != 0;
         } else if (parts[0] == "LINE_SPACING" && parts.size() >= 2) {
             ParseInt(parts[1], persistedLineSpacing);
         } else if (parts[0] == "TOP_SPACING" && parts.size() >= 2) {

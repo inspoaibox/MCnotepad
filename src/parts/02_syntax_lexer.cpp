@@ -10,9 +10,57 @@ constexpr size_t kSyntaxSizeLimit = 2u << 20;  // characters; bigger files stay 
 
 struct SyntaxStyle { COLORREF color; bool bold; };
 
+// Code colours of the themes that have their own; the others use the
+// standard dark / light set below.
+struct SyntaxColors { COLORREF keyword, type, string, number, comment, function, tag, attribute, property, constant, variable; };
+
+const SyntaxColors* ThemeSyntaxColors(ThemeKind theme) {
+    static constexpr SyntaxColors mocha{RGB(249, 38, 114), RGB(102, 217, 239), RGB(230, 219, 116), RGB(174, 129, 255), RGB(117, 113, 94),
+        RGB(166, 226, 46), RGB(249, 38, 114), RGB(166, 226, 46), RGB(102, 217, 239), RGB(174, 129, 255), RGB(253, 151, 31)};
+    static constexpr SyntaxColors violet{RGB(255, 121, 198), RGB(139, 233, 253), RGB(241, 250, 140), RGB(189, 147, 249), RGB(98, 114, 164),
+        RGB(80, 250, 123), RGB(255, 121, 198), RGB(80, 250, 123), RGB(139, 233, 253), RGB(189, 147, 249), RGB(255, 184, 108)};
+    static constexpr SyntaxColors polar{RGB(129, 161, 193), RGB(143, 188, 187), RGB(163, 190, 140), RGB(180, 142, 173), RGB(97, 110, 136),
+        RGB(136, 192, 208), RGB(129, 161, 193), RGB(143, 188, 187), RGB(143, 188, 187), RGB(180, 142, 173), RGB(208, 135, 112)};
+    static constexpr SyntaxColors teal{RGB(133, 153, 0), RGB(181, 137, 0), RGB(42, 161, 152), RGB(211, 54, 130), RGB(88, 110, 117),
+        RGB(38, 139, 210), RGB(38, 139, 210), RGB(147, 161, 161), RGB(38, 139, 210), RGB(203, 75, 22), RGB(108, 113, 196)};
+    static constexpr SyntaxColors parchment{RGB(140, 50, 120), RGB(30, 110, 120), RGB(150, 60, 20), RGB(20, 110, 70), RGB(140, 126, 100),
+        RGB(120, 84, 20), RGB(128, 30, 30), RGB(176, 60, 20), RGB(30, 80, 140), RGB(60, 60, 170), RGB(60, 50, 110)};
+    static constexpr SyntaxColors sky{RGB(130, 40, 200), RGB(20, 120, 150), RGB(170, 40, 60), RGB(10, 128, 90), RGB(70, 130, 90),
+        RGB(120, 90, 30), RGB(20, 80, 170), RGB(190, 60, 30), RGB(20, 90, 170), RGB(30, 60, 220), RGB(20, 40, 130)};
+    static constexpr SyntaxColors sakura{RGB(190, 40, 120), RGB(40, 120, 140), RGB(170, 70, 30), RGB(30, 130, 100), RGB(160, 130, 145),
+        RGB(130, 80, 40), RGB(170, 30, 90), RGB(200, 80, 40), RGB(60, 80, 170), RGB(110, 60, 190), RGB(90, 40, 110)};
+    switch (theme) {
+    case ThemeKind::Mocha: return &mocha;
+    case ThemeKind::Violet: return &violet;
+    case ThemeKind::Polar: return &polar;
+    case ThemeKind::Teal: return &teal;
+    case ThemeKind::Parchment: return &parchment;
+    case ThemeKind::Sky: return &sky;
+    case ThemeKind::Sakura: return &sakura;
+    default: return nullptr;
+    }
+}
+
 SyntaxStyle StyleFor(Tok kind) {
     const bool dark = g_app.darkTheme;
     const ThemePalette& palette = CurrentPalette();
+    if (const SyntaxColors* colors = ThemeSyntaxColors(g_app.theme)) {
+        switch (kind) {
+        case Tok::Keyword: case Tok::Meta: case Tok::Column3: return {colors->keyword, false};
+        case Tok::Type: case Tok::Link: case Tok::Column5: return {colors->type, false};
+        case Tok::String: case Tok::Column1: return {colors->string, false};
+        case Tok::Number: case Tok::Column2: return {colors->number, false};
+        case Tok::Comment: return {colors->comment, false};
+        case Tok::Function: case Tok::Column4: return {colors->function, false};
+        case Tok::Tag: return {colors->tag, false};
+        case Tok::Heading: return {colors->tag, true};
+        case Tok::Attribute: return {colors->attribute, false};
+        case Tok::Property: case Tok::Column0: return {colors->property, false};
+        case Tok::Constant: return {colors->constant, false};
+        case Tok::Variable: return {colors->variable, false};
+        default: break;  // log levels and diff lines keep the standard colours
+        }
+    }
     const auto pick = [dark](COLORREF d, COLORREF l) { return dark ? d : l; };
     switch (kind) {
     case Tok::Keyword:   return {pick(RGB(197, 134, 192), RGB(175, 0, 219)), false};

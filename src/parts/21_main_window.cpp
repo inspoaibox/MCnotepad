@@ -391,6 +391,15 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         case kIdBatchInsert: OpenBatchToolDialog(2); break;
         case kIdBatchNumber: OpenBatchToolDialog(3); break;
         case kIdBatchRename: OpenBatchRenameDialog(); break;
+        case kIdEditComplete:
+            if (TabDocument* document = ActiveDocument()) ShowCompletion(document->editor, true);
+            break;
+        case kIdToggleCompletion:
+            g_app.autoComplete = !g_app.autoComplete;
+            g_app.stateDirty = true;
+            ShowNotice(g_app.autoComplete ? L"已开启自动补全与代码片段" : L"已关闭自动补全与代码片段");
+            break;
+        case kIdEditSnippets: OpenSnippetFile(); break;
         case kIdMultiCaretNext:
             AddNextLineCaret();
             break;
@@ -505,11 +514,19 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                     notification->length <= 4096 && state && state->pendingInserts.size() < 64) {
                     state->pendingInserts.emplace_back(notification->position, notification->length);
                 }
+                CompletionModified(editor, notification->modificationType, notification->position, notification->length);
+                return 0;
+            case SCN_CHARADDED:
+                CompletionCharAdded(editor, notification->ch);
+                return 0;
+            case SCN_AUTOCSELECTION:
+                CompletionSelected(editor, notification->text, notification->position);
                 return 0;
             case SCN_MARGINCLICK:
                 SciMarginClick(editor, notification->position, notification->margin);
                 return 0;
             case SCN_UPDATEUI:
+                if ((notification->updated & SC_UPDATE_SELECTION) != 0) CompletionSelectionChanged(editor);
                 // RichEdit's EN_VSCROLL and EN_SELCHANGE, when the event mask asks for them.
                 if (state && (notification->updated & SC_UPDATE_V_SCROLL) != 0 && (state->eventMask & ENM_SCROLL) != 0) {
                     SendMessageW(window, WM_COMMAND, MAKEWPARAM(0, EN_VSCROLL), reinterpret_cast<LPARAM>(editor));
@@ -1015,6 +1032,42 @@ int RunSelfTests() {
         std::wstring types;
         RunCodeGenTool(L"{\"items\":[{\"qty\":1},{\"sku\":\"A\"}]}", kCodeTypeScript, types, status);
         failures += expect(types.find(L"items: Item[];") != std::wstring::npos && types.find(L"qty?: number;") != std::wstring::npos);
+    }
+    // Autocomplete and snippets (04a_completion.cpp).
+    {
+        const std::vector<Snippet> parsed = ParseSnippets(L"# comment\n=== for | js, py | 循环\nfor (${1:i}; ${1:i} < $2;) {\n\t$0\n}\n\n=== sig | * | \n-- $$1 ${1:me}\n=== empty | js |\n");
+        failures += expect(parsed.size() == 2 && parsed[0].trigger == L"for" && parsed[0].languages.size() == 2 && parsed[0].description == L"循环");
+        failures += expect(parsed[0].body == L"for (${1:i}; ${1:i} < $2;) {\n\t$0\n}" && parsed[1].languages.empty());
+        failures += expect(FindSnippet(parsed, kLanguageTypeScript, L"for") == &parsed[0] && FindSnippet(parsed, kLanguageGo, L"for") == nullptr);
+        failures += expect(FindSnippet(parsed, kLanguageGo, L"sig") == &parsed[1]);
+        std::vector<SnippetStop> stops;
+        const std::string text = ExpandSnippetBody(parsed[0].body, "  ", stops);
+        failures += expect(text == "for (i; i < ;) {\r  \t\r  }" && stops.size() == 4);
+        failures += expect(stops[0].index == 1 && stops[0].start == 5 && stops[0].end == 6 && stops[2].index == 2 && stops[2].start == 12 && stops[2].end == 12);
+        failures += expect(stops[3].index == 0 && stops[3].start == 20);
+        failures += expect(ExpandSnippetBody(parsed[1].body, "", stops) == "-- $1 me" && stops.size() == 2 && stops[1].index == 0 && stops[1].start == 8);
+        failures += expect(!ParseSnippets(kBuiltinSnippets).empty() && FindSnippet(ParseSnippets(kBuiltinSnippets), kLanguagePython, L"def") != nullptr);
+
+        // Placeholder ranges follow typing: "ab" typed over the selected first stop.
+        SnippetSession session;
+        session.begin = 0; session.end = 22;
+        ExpandSnippetBody(parsed[0].body, "", session.stops);
+        session.order = {1, 2, 0};
+        SnippetTrackChange(session, false, 5, 1);
+        SnippetTrackChange(session, true, 5, 1);
+        SnippetTrackChange(session, true, 6, 1);
+        failures += expect(session.stops[0].start == 5 && session.stops[0].end == 7 && session.stops[1].start == 9 && session.stops[1].end == 10);
+        failures += expect(session.stops[2].start == 13 && session.end == 23);
+
+        const std::string document = "let counter = 1; const config = {}; count; con; 123abc; contact";
+        std::set<std::string> words;
+        CollectDocumentWords(document.data(), document.size(), "co", 43, words);
+        failures += expect(words == std::set<std::string>{"config", "const", "contact", "count", "counter"});
+        const std::vector<std::string> candidates = CompletionCandidates(kLanguageJavaScript, "fo", document.data(), document.size(), 9999, parsed);
+        failures += expect(!candidates.empty() && candidates[0].rfind("for  ", 0) == 0 && std::find(candidates.begin(), candidates.end(), "for") != candidates.end());
+        const std::vector<std::string> sql = CompletionCandidates(kLanguageSql, "SEL", nullptr, 0, 0, {});
+        failures += expect(std::find(sql.begin(), sql.end(), "SELECT") != sql.end());
+        failures += expect(ThemeSyntaxColors(ThemeKind::Violet) != nullptr && ThemeSyntaxColors(ThemeKind::Dark) == nullptr);
     }
     // Batch tools: sort, dedupe, insert, numbering, file rename (09a_batch_tools.cpp).
     {

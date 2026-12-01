@@ -48,6 +48,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <set>
 #include <vector>
 
 #include "../resources/resource.h"
@@ -165,6 +166,9 @@ constexpr int kIdBatchDedupe = 1254;
 constexpr int kIdBatchInsert = 1255;
 constexpr int kIdBatchNumber = 1256;
 constexpr int kIdBatchRename = 1257;
+constexpr int kIdEditComplete = 1258;
+constexpr int kIdToggleCompletion = 1259;
+constexpr int kIdEditSnippets = 1260;
 constexpr int kIdSearchHistoryFirst = 3101;  // ..3120
 // Text tools (Tools menu and editor right-click menu).
 enum TextToolId : int {
@@ -504,6 +508,7 @@ struct AppState {
     bool wordWrap = false;
     bool showWhitespace = false;
     bool showIndentGuides = false;
+    bool autoComplete = true;  // completion list while typing, Tab expands snippets
     bool sidebarVisible = false;
     UINT findReplaceMessage = 0;
     HWND findDialog = nullptr;
@@ -683,6 +688,9 @@ std::wstring ShortcutLabelForCommand(int command) {
     case kIdBatchInsert: return L"批量处理：批量插入";
     case kIdBatchNumber: return L"批量处理：序号";
     case kIdBatchRename: return L"批量处理：批量重命名文件";
+    case kIdEditComplete: return L"编辑：显示补全列表";
+    case kIdToggleCompletion: return L"设置：自动补全与代码片段";
+    case kIdEditSnippets: return L"设置：编辑代码片段";
     case kIdMultiCaretNext: return L"编辑：添加下一行光标";
     case kIdRectangleSelection: return L"编辑：矩形选择";
     case kIdClearMultiCaret: return L"编辑：清除多光标";
@@ -812,6 +820,8 @@ void InitializeShortcutBindings() {
     add(kIdCompareWithFile); add(kIdCompareFiles); add(kIdCompareStructure); add(kIdCompareFolders); add(kIdOpenLogViewer);
     add(kIdToolbarSettings, L"Ctrl+,"); add(kIdSettingsShortcuts, L"Ctrl+K");
     for (int i = 0; i < kThemeCount; ++i) add(kIdThemeDark + kThemeOrder[i]);
+    add(kIdEditComplete, L"Ctrl+J"); add(kIdToggleCompletion); add(kIdEditSnippets);
+    add(kIdBatchSort); add(kIdBatchDedupe); add(kIdBatchInsert); add(kIdBatchNumber); add(kIdBatchRename);
     for (int command = kIdEncodingFirst; command < kIdEncodingFirst + kEncodingCount; ++command) add(command);
     for (int command = kIdLineEndingFirst; command < kIdLineEndingFirst + kLineEndingCount; ++command) add(command);
     for (int command = kIdLanguageFirst; command < kIdLanguageFirst + kLanguageCount; ++command) add(command);
@@ -952,6 +962,7 @@ LRESULT CALLBACK Guarded(HWND window, UINT message, WPARAM wParam, LPARAM lParam
 void UpdatePreviewForActiveTab();
 void ShowSymbolTool();
 void OpenBatchDeleteDialog();
+bool OpenFileInNewTab(const std::filesystem::path& path);
 void OpenBatchToolDialog(int tool);
 void OpenBatchRenameDialog();
 void ToggleLivePreview();
