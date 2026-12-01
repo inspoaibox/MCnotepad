@@ -1861,6 +1861,13 @@ HMENU CreateApplicationMenu() {
     AppendTextToolMenus(edit);
     AppendMenuW(batch, MF_STRING, kIdPrefixSuffix, L"前缀与后缀...\tCtrl+Alt+P");
     AppendMenuW(batch, MF_STRING, kIdBatchDelete, L"批量删除（按行号 / 关键词 / 字符数）...\tCtrl+Alt+D");
+    AppendMenuW(batch, MF_STRING, kIdBatchInsert, L"批量插入（指定行 / 每隔 N 行 / 每行第 N 个字符）...");
+    AppendMenuW(batch, MF_STRING, kIdBatchNumber, L"序号（添加 / 重新编号 / 删除）...");
+    AppendMenuW(batch, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(batch, MF_STRING, kIdBatchSort, L"排序（拼音 / 数字 / 自然 / 按列 / 打乱）...");
+    AppendMenuW(batch, MF_STRING, kIdBatchDedupe, L"去重（保留首次 / 末次 / 统计次数）...");
+    AppendMenuW(batch, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(batch, MF_STRING, kIdBatchRename, L"批量重命名文件...");
     AppendMenuW(batch, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(batch, MF_STRING, kIdRemoveEmptyLines, L"删除空行");
     AppendMenuW(batch, MF_STRING, kIdCollapseEmptyLines, L"合并连续空行");

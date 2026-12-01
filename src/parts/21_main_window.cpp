@@ -381,6 +381,11 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         case kIdBatchDelete:
             OpenBatchDeleteDialog();
             break;
+        case kIdBatchSort: OpenBatchToolDialog(0); break;
+        case kIdBatchDedupe: OpenBatchToolDialog(1); break;
+        case kIdBatchInsert: OpenBatchToolDialog(2); break;
+        case kIdBatchNumber: OpenBatchToolDialog(3); break;
+        case kIdBatchRename: OpenBatchRenameDialog(); break;
         case kIdMultiCaretNext:
             AddNextLineCaret();
             break;
@@ -1017,6 +1022,91 @@ int RunSelfTests() {
         std::wstring types;
         RunCodeGenTool(L"{\"items\":[{\"qty\":1},{\"sku\":\"A\"}]}", kCodeTypeScript, types, status);
         failures += expect(types.find(L"items: Item[];") != std::wstring::npos && types.find(L"qty?: number;") != std::wstring::npos);
+    }
+    // Batch tools: sort, dedupe, insert, numbering, file rename (09a_batch_tools.cpp).
+    {
+        const auto run = [](int tool, const std::wstring& text, BatchValues v) {
+            std::wstring summary, error;
+            const std::wstring out = BatchToolSpecs()[static_cast<size_t>(tool)].transform(text, v, summary, error);
+            return error.empty() ? out : L"!" + error;
+        };
+        BatchValues v;
+        v.mode = kSortNatural;
+        failures += expect(run(0, L"item10\ritem2\ritem1", v) == L"item1\ritem2\ritem10");
+        v.mode = kSortNumber; v.x = true;
+        failures += expect(run(0, L"a 3\rb\rc 12.5\rd -1", v) == L"c 12.5\ra 3\rd -1\rb");
+        v = {}; v.mode = kSortColumn; v.a = L"2";
+        failures += expect(run(0, L"x,30\ry,4\rz,100", v) == L"y,4\rx,30\rz,100");
+        v = {}; v.mode = kSortLength; v.z = true;
+        failures += expect(run(0, L"ccc\r\ra\rbb", v) == L"a\rbb\rccc");
+        v = {}; v.mode = kSortReverse;
+        failures += expect(run(0, L"1\r2\r3", v) == L"3\r2\r1");
+        v = {}; v.mode = kSortText; v.y = true;
+        failures += expect(run(0, L"b\rA\rc", v) == L"A\rb\rc");
+
+        const std::wstring dup = L"a\rB\rb\r\ra\rc\r";
+        v = {}; v.mode = kDedupeKeepFirst; v.x = true; v.z = true;
+        failures += expect(run(1, dup, v) == L"a\rB\r\rc\r");
+        v.mode = kDedupeKeepLast;
+        failures += expect(run(1, dup, v) == L"b\r\ra\rc\r");
+        v.mode = kDedupeOnlyRepeated;
+        failures += expect(run(1, dup, v) == L"a\rB\r\r");
+        v.mode = kDedupeOnlyUnique;
+        failures += expect(run(1, dup, v) == L"\rc\r");
+        v.mode = kDedupeCount;
+        failures += expect(run(1, L"x\ry\rx\rx\ry\rz", v) == L"3\tx\r2\ty\r1\tz");
+
+        v = {}; v.mode = kInsertAfterLine; v.a = L"2"; v.b = L"--";
+        failures += expect(run(2, L"1\r2\r3", v) == L"1\r2\r--\r3");
+        v.mode = kInsertEveryN; v.a = L"2"; v.b = L"# {n}"; v.c = L"1";
+        failures += expect(run(2, L"1\r2\r3\r4\r5", v) == L"1\r2\r# 1\r3\r4\r# 2\r5");
+        v.mode = kInsertAtColumn; v.a = L"1"; v.b = L"-"; v.x = true;
+        failures += expect(run(2, L"ab\r\rcd", v) == L"a-b\r\rc-d");
+        v = {}; v.mode = kInsertTop; v.b = L"head\\nline";
+        failures += expect(run(2, L"x", v) == L"head\rline\rx");
+        v.mode = kInsertBeforeLine; v.a = L"9";
+        failures += expect(run(2, L"x", v)[0] == L'!');
+
+        v = {}; v.mode = kNumberAdd; v.a = L"{n:2}. "; v.b = L"1"; v.c = L"1"; v.x = true;
+        failures += expect(run(3, L"a\r\r  b", v) == L"01. a\r\r  02. b");
+        v.a = L"第{cn}条 "; v.b = L"9";
+        failures += expect(run(3, L"a\rb\rc", v) == L"第九条 a\r第十条 b\r第十一条 c");
+        v.mode = kNumberRenumber; v.a = L"{n}. "; v.b = L"1";
+        failures += expect(run(3, L"3. a\r7) b\r（2）c\r①d", v) == L"1. a\r2. b\r3. c\r4. d");
+        v.mode = kNumberRemove;
+        failures += expect(run(3, L"1. a\r2、b\r第3条 c\rIV. d\rplain", v) == L"a\rb\rc\rd\rplain");
+        failures += expect(FillNumberTemplate(L"{a}{A}{i}{I}{circle}", 28) == L"abABxxviiiXXVIII(28)" && FillNumberTemplate(L"{circle}{I}", 4) == L"④IV");
+        failures += expect(ChineseCount(105) == L"一百零五" && ChineseCount(2010) == L"二千零一十" && ChineseCount(15) == L"十五");
+
+        // Renaming: swapping two names, conflicts, bad characters, undo.
+        const fs::path folder = fs::temp_directory_path() / (L"mcren_selftest_" + std::to_wstring(GetCurrentProcessId()));
+        fs::remove_all(folder);
+        fs::create_directories(folder);
+        for (const wchar_t* name : {L"a.txt", L"b.txt", L"keep.md"}) std::ofstream(folder / name) << "x";
+        std::vector<RenameItem> items;
+        for (const wchar_t* name : {L"a.txt", L"b.txt"}) { RenameItem item; item.folder = folder.wstring(); item.name = name; items.push_back(item); }
+        RenameRule rule;
+        rule.mode = kRenTemplate; rule.a = L"photo_{n:3}"; rule.c = L"1";
+        std::wstring error;
+        failures += expect(ComputeRenameTargets(items, rule, error) == 2 && items[0].target == L"photo_001.txt" && items[1].target == L"photo_002.txt");
+        rule = {}; rule.mode = kRenTemplate; rule.a = L"keep"; rule.withExtension = false;
+        ComputeRenameTargets(items, rule, error);
+        failures += expect(items[0].status == L"重名冲突");
+        rule = {}; rule.mode = kRenAffix; rule.a = L"x:";
+        ComputeRenameTargets(items, rule, error);
+        failures += expect(items[0].status.find(L"非法") != std::wstring::npos);
+        rule = {}; rule.mode = kRenExtension; rule.a = L".md";
+        items.push_back({folder.wstring(), L"keep.md"});
+        failures += expect(ComputeRenameTargets(items, rule, error) == 2 && items[2].status == L"不变");
+        rule = {}; rule.mode = kRenReplace; rule.a = L"([ab])"; rule.b = L"$1$1"; rule.regex = true;
+        failures += expect(ComputeRenameTargets(items, rule, error) == 2 && items[0].target == L"aa.txt");
+        // a <-> b swap goes through temporary names.
+        const std::vector<RenameUndo> swap = {{(folder / L"a.txt").wstring(), (folder / L"b.txt").wstring()}, {(folder / L"b.txt").wstring(), (folder / L"a.txt").wstring()}};
+        std::ofstream(folder / L"a.txt") << "A";
+        failures += expect(RenamePairs(swap).empty());
+        { std::ifstream in(folder / L"b.txt"); std::string content; in >> content; failures += expect(content == "A"); }
+        failures += expect(!RenamePairs({{(folder / L"missing.txt").wstring(), (folder / L"z.txt").wstring()}}).empty() && fs::exists(folder / L"a.txt"));
+        fs::remove_all(folder);
     }
     // Batch deletion (09_dialogs_rename_prefix.cpp).
     {

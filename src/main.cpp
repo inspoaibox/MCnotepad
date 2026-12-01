@@ -18,6 +18,7 @@
 #include "parts/07_goto_format_run.cpp"  // Go to line, JSON/CSS/JS formatting, Markdown conversion, run current file
 #include "parts/08_window_chrome.cpp"  // Menu bar, toolbar, tab strip, status bar
 #include "parts/09_dialogs_rename_prefix.cpp"  // Input dialog, notices, tab rename, prefix/suffix tool
+#include "parts/09a_batch_tools.cpp"  // Batch tools: sort, dedupe, insert, numbering, file rename
 #include "parts/10_text_tools.cpp"  // Text tools and encoders
 #include "parts/11_preview_extract.cpp"  // Change preview, extraction, applying tool results
 #include "parts/12_search_engine.cpp"  // Find/replace in files: engine

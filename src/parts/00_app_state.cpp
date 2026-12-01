@@ -160,6 +160,11 @@ constexpr int kIdViewZoomReset = 1249;
 constexpr int kIdViewLivePreview = 1250;
 constexpr int kIdInsertSymbol = 1251;
 constexpr int kIdBatchDelete = 1252;
+constexpr int kIdBatchSort = 1253;
+constexpr int kIdBatchDedupe = 1254;
+constexpr int kIdBatchInsert = 1255;
+constexpr int kIdBatchNumber = 1256;
+constexpr int kIdBatchRename = 1257;
 constexpr int kIdSearchHistoryFirst = 3101;  // ..3120
 // Text tools (Tools menu and editor right-click menu).
 enum TextToolId : int {
@@ -651,6 +656,11 @@ std::wstring ShortcutLabelForCommand(int command) {
     case kIdEditSelectAll: return L"编辑：全选";
     case kIdPrefixSuffix: return L"批量处理：前缀与后缀";
     case kIdBatchDelete: return L"批量处理：批量删除";
+    case kIdBatchSort: return L"批量处理：排序";
+    case kIdBatchDedupe: return L"批量处理：去重";
+    case kIdBatchInsert: return L"批量处理：批量插入";
+    case kIdBatchNumber: return L"批量处理：序号";
+    case kIdBatchRename: return L"批量处理：批量重命名文件";
     case kIdMultiCaretNext: return L"编辑：添加下一行光标";
     case kIdRectangleSelection: return L"编辑：矩形选择";
     case kIdClearMultiCaret: return L"编辑：清除多光标";
@@ -924,6 +934,8 @@ LRESULT CALLBACK Guarded(HWND window, UINT message, WPARAM wParam, LPARAM lParam
 void UpdatePreviewForActiveTab();
 void ShowSymbolTool();
 void OpenBatchDeleteDialog();
+void OpenBatchToolDialog(int tool);
+void OpenBatchRenameDialog();
 void ToggleLivePreview();
 void PreviewOnTextChanged(HWND editor);
 void PreviewOnEditorScrolled(HWND editor);
