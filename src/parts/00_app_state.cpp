@@ -169,6 +169,14 @@ constexpr int kIdBatchRename = 1257;
 constexpr int kIdEditComplete = 1258;
 constexpr int kIdToggleCompletion = 1259;
 constexpr int kIdEditSnippets = 1260;
+constexpr int kIdSplitVertical = 1261;
+constexpr int kIdSplitHorizontal = 1262;
+constexpr int kIdSplitClose = 1263;
+constexpr int kIdSplitFocusOther = 1264;
+constexpr int kIdFileOpenFolder = 1265;
+constexpr int kIdViewFileTree = 1266;
+constexpr int kIdFileCloseFolder = 1267;
+constexpr int kIdSplitWithNext = 1268;
 constexpr int kIdSearchHistoryFirst = 3101;  // ..3120
 // Text tools (Tools menu and editor right-click menu).
 enum TextToolId : int {
@@ -509,6 +517,10 @@ struct AppState {
     bool showWhitespace = false;
     bool showIndentGuides = false;
     bool autoComplete = true;  // completion list while typing, Tab expands snippets
+    HWND fileTreePanel = nullptr;
+    bool fileTreeVisible = false;
+    int fileTreeWidth = 240;      // at 96 dpi
+    std::wstring fileTreeRoot;    // folder shown in the file tree
     bool sidebarVisible = false;
     UINT findReplaceMessage = 0;
     HWND findDialog = nullptr;
@@ -691,6 +703,14 @@ std::wstring ShortcutLabelForCommand(int command) {
     case kIdEditComplete: return L"编辑：显示补全列表";
     case kIdToggleCompletion: return L"设置：自动补全与代码片段";
     case kIdEditSnippets: return L"设置：编辑代码片段";
+    case kIdSplitVertical: return L"视图：左右分屏";
+    case kIdSplitHorizontal: return L"视图：上下分屏";
+    case kIdSplitClose: return L"视图：关闭分屏";
+    case kIdSplitWithNext: return L"视图：与下一个标签并排";
+    case kIdSplitFocusOther: return L"视图：切换到分屏另一侧";
+    case kIdFileOpenFolder: return L"文件：打开文件夹";
+    case kIdViewFileTree: return L"视图：文件树";
+    case kIdFileCloseFolder: return L"文件：关闭文件夹";
     case kIdMultiCaretNext: return L"编辑：添加下一行光标";
     case kIdRectangleSelection: return L"编辑：矩形选择";
     case kIdClearMultiCaret: return L"编辑：清除多光标";
@@ -821,6 +841,8 @@ void InitializeShortcutBindings() {
     add(kIdToolbarSettings, L"Ctrl+,"); add(kIdSettingsShortcuts, L"Ctrl+K");
     for (int i = 0; i < kThemeCount; ++i) add(kIdThemeDark + kThemeOrder[i]);
     add(kIdEditComplete, L"Ctrl+J"); add(kIdToggleCompletion); add(kIdEditSnippets);
+    add(kIdSplitVertical); add(kIdSplitHorizontal); add(kIdSplitClose); add(kIdSplitWithNext); add(kIdSplitFocusOther, L"F6");
+    add(kIdFileOpenFolder, L"Ctrl+Shift+O"); add(kIdViewFileTree, L"Ctrl+B"); add(kIdFileCloseFolder);
     add(kIdBatchSort); add(kIdBatchDedupe); add(kIdBatchInsert); add(kIdBatchNumber); add(kIdBatchRename);
     for (int command = kIdEncodingFirst; command < kIdEncodingFirst + kEncodingCount; ++command) add(command);
     for (int command = kIdLineEndingFirst; command < kIdLineEndingFirst + kLineEndingCount; ++command) add(command);
@@ -963,6 +985,16 @@ void UpdatePreviewForActiveTab();
 void ShowSymbolTool();
 void OpenBatchDeleteDialog();
 bool OpenFileInNewTab(const std::filesystem::path& path);
+void LayoutChildren(HWND window);
+void SelectTab(int index);
+int IndexOfEditor(HWND editor);
+bool MoveToRecycleBin(const std::filesystem::path& path);
+void CopyTextToClipboard(const std::wstring& text);
+void ShowFileTree(bool show);
+void FileTreeSetRoot(const std::wstring& folder);
+void FileTreeRevealActive();
+void FileTreeApplyTheme();
+void SplitApplyTheme();
 void OpenBatchToolDialog(int tool);
 void OpenBatchRenameDialog();
 void ToggleLivePreview();

@@ -14,12 +14,14 @@
 #include "parts/03_syntax_paint_gutter.cpp"  // Applying colours, bracket match, bookmarks, line-number gutter, string helpers
 #include "parts/04_files_encoding.cpp"  // Data folder, file I/O, atomic save, encoding and language detection
 #include "parts/04a_completion.cpp"  // Autocomplete and snippets
+#include "parts/04b_split_view.cpp"  // Split view: the same file twice, or two tabs side by side
 #include "parts/05_documents_session.cpp"  // Layout, session, editor window procedure, tabs and documents
 #include "parts/06_find_settings.cpp"  // Find/replace in a document, shortcuts, fonts, tray, preferences, external changes
 #include "parts/07_goto_format_run.cpp"  // Go to line, JSON/CSS/JS formatting, Markdown conversion, run current file
 #include "parts/08_window_chrome.cpp"  // Menu bar, toolbar, tab strip, status bar
 #include "parts/09_dialogs_rename_prefix.cpp"  // Input dialog, notices, tab rename, prefix/suffix tool
 #include "parts/09a_batch_tools.cpp"  // Batch tools: sort, dedupe, insert, numbering, file rename
+#include "parts/09b_file_tree.cpp"  // File tree panel
 #include "parts/10_text_tools.cpp"  // Text tools and encoders
 #include "parts/11_preview_extract.cpp"  // Change preview, extraction, applying tool results
 #include "parts/12_search_engine.cpp"  // Find/replace in files: engine

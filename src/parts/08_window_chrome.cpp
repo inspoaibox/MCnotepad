@@ -905,6 +905,7 @@ void ShowTabContextMenu(int index, POINT screen) {
     AppendMenuW(menu, MF_STRING | (hasFile ? 0 : MF_GRAYED), 5, L"在资源管理器中显示");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (index == g_app.activeIndex ? MF_GRAYED : 0), 7, L"与当前标签比较");
+    AppendMenuW(menu, MF_STRING | (index == g_app.activeIndex ? MF_GRAYED : 0), 10, L"在分屏另一侧打开");
     const int command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, g_app.window, nullptr);
     DestroyMenu(menu);
 
@@ -945,6 +946,9 @@ void ShowTabContextMenu(int index, POINT screen) {
         break;
     case 6:
         RenameDocument(index);
+        break;
+    case 10:
+        SplitShowTab(IndexOfEditor(target));
         break;
     case 7:
         CompareTabs(g_app.activeIndex, index);

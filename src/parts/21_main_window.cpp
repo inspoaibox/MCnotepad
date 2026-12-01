@@ -27,6 +27,19 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         HandleFindReplaceMessage(lParam);
         return 0;
     }
+    if (message == kMessageSplitFocus) {
+        HWND focused = reinterpret_cast<HWND>(lParam);
+        if (focused == g_split.other && GetFocus() == focused) {
+            const int index = IndexOfEditor(focused);
+            if (index >= 0) SelectTab(index);
+        }
+        return 0;
+    }
+    if (message == WM_SETCURSOR || message == WM_LBUTTONDOWN || message == WM_MOUSEMOVE || message == WM_LBUTTONUP ||
+        message == WM_CAPTURECHANGED || message == WM_LBUTTONDBLCLK) {
+        LRESULT result = 0;
+        if (SplitHandleMouse(window, message, lParam, result)) return result;
+    }
     switch (message) {
     case WM_CREATE: {
         g_app.window = window;
@@ -400,6 +413,23 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             ShowNotice(g_app.autoComplete ? L"已开启自动补全与代码片段" : L"已关闭自动补全与代码片段");
             break;
         case kIdEditSnippets: OpenSnippetFile(); break;
+        case kIdSplitVertical: SplitToggle(1); break;
+        case kIdSplitHorizontal: SplitToggle(2); break;
+        case kIdSplitClose: SplitClose(); break;
+        case kIdSplitWithNext:
+            // The tab after the one already shown there, so repeating the command walks the tabs.
+            if (g_app.documents.size() > 1 && g_app.activeIndex >= 0) {
+                const int count = static_cast<int>(g_app.documents.size());
+                int next = (g_split.other ? IndexOfEditor(g_split.other) : g_app.activeIndex) + 1;
+                if (next >= count) next = 0;
+                if (next == g_app.activeIndex) next = (next + 1) % count;
+                SplitShowTab(next);
+            }
+            break;
+        case kIdSplitFocusOther: SplitFocusOther(); break;
+        case kIdFileOpenFolder: FileTreeChooseFolder(); break;
+        case kIdViewFileTree: ShowFileTree(!g_app.fileTreeVisible); break;
+        case kIdFileCloseFolder: FileTreeSetRoot(L""); break;
         case kIdMultiCaretNext:
             AddNextLineCaret();
             break;
@@ -517,16 +547,21 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 CompletionModified(editor, notification->modificationType, notification->position, notification->length);
                 return 0;
             case SCN_CHARADDED:
+                if (IsSplitMirror(editor)) SplitMirrorCharAdded(editor, notification->ch);
                 CompletionCharAdded(editor, notification->ch);
                 return 0;
             case SCN_AUTOCSELECTION:
                 CompletionSelected(editor, notification->text, notification->position);
                 return 0;
             case SCN_MARGINCLICK:
+                if (IsSplitMirror(editor)) SplitMirrorMarginClick(editor, notification->position, notification->margin);
                 SciMarginClick(editor, notification->position, notification->margin);
                 return 0;
             case SCN_UPDATEUI:
                 if ((notification->updated & SC_UPDATE_SELECTION) != 0) CompletionSelectionChanged(editor);
+                // Loading can give an editor a new document object: the second view follows.
+                if (g_split.mirror && editor == SplitActiveEditor() &&
+                    Sci(g_split.mirror, SCI_GETDOCPOINTER) != Sci(editor, SCI_GETDOCPOINTER)) SplitSyncMirror();
                 // RichEdit's EN_VSCROLL and EN_SELCHANGE, when the event mask asks for them.
                 if (state && (notification->updated & SC_UPDATE_V_SCROLL) != 0 && (state->eventMask & ENM_SCROLL) != 0) {
                     SendMessageW(window, WM_COMMAND, MAKEWPARAM(0, EN_VSCROLL), reinterpret_cast<LPARAM>(editor));
@@ -1033,6 +1068,23 @@ int RunSelfTests() {
         RunCodeGenTool(L"{\"items\":[{\"qty\":1},{\"sku\":\"A\"}]}", kCodeTypeScript, types, status);
         failures += expect(types.find(L"items: Item[];") != std::wstring::npos && types.find(L"qty?: number;") != std::wstring::npos);
     }
+    // File tree paths and split panes (09b_file_tree.cpp, 04b_split_view.cpp).
+    {
+        const std::wstring savedRoot = g_app.fileTreeRoot;
+        g_app.fileTreeRoot = L"D:\\work\\proj";
+        std::wstring relative;
+        failures += expect(FileTreeUnderRoot(L"d:\\WORK\\proj\\src\\a.txt", relative) && relative == L"src\\a.txt");
+        failures += expect(FileTreeUnderRoot(L"D:\\work\\proj", relative) && relative.empty());
+        failures += expect(!FileTreeUnderRoot(L"D:\\work\\project\\a.txt", relative) && !FileTreeUnderRoot(L"D:\\work", relative));
+        g_app.fileTreeRoot = L"D:\\";
+        failures += expect(FileTreeUnderRoot(L"D:\\a\\b.txt", relative) && relative == L"a\\b.txt");
+        g_app.fileTreeRoot = savedRoot;
+        failures += expect(FileTreeValidName(L"a.txt") && !FileTreeValidName(L"a:b") && !FileTreeValidName(L"..") && !FileTreeValidName(L"end."));
+        // Without a split the editor keeps the whole area.
+        const RECT area{10, 20, 810, 620};
+        const RECT whole = SplitLayout(area);
+        failures += expect(EqualRect(&whole, &area) && !SplitActive());
+    }
     // Autocomplete and snippets (04a_completion.cpp).
     {
         const std::vector<Snippet> parsed = ParseSnippets(L"# comment\n=== for | js, py | 循环\nfor (${1:i}; ${1:i} < $2;) {\n\t$0\n}\n\n=== sig | * | \n-- $$1 ${1:me}\n=== empty | js |\n");
@@ -1434,6 +1486,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int showCo
     UpdatePreviewForActiveTab();
     UpdateTrayIcon();
     if (g_app.toolboxVisible) ToggleToolbox(true);
+    if (g_app.fileTreeVisible) {
+        g_app.fileTreeVisible = false;
+        ShowFileTree(true);
+    }
     OpenCommandLineFiles();
     PostMessageW(window, kMessageCheckExternalChanges, 0, 0);
 
@@ -1463,6 +1519,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int showCo
             if (!IsWindow(root)) continue;
             if (message.message == WM_KEYDOWN && ToolWindowKey(root, message.wParam)) continue;
             if (IsDialogMessageW(root, &message)) continue;
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+            continue;
+        }
+        // File tree: F2, Del, Enter and typing belong to the tree; Ctrl shortcuts stay global.
+        if (g_app.fileTreePanel && IsChild(g_app.fileTreePanel, message.hwnd)) {
+            const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            if (control && TranslateAcceleratorW(window, g_accelerators, &message)) continue;
             TranslateMessage(&message);
             DispatchMessageW(&message);
             continue;

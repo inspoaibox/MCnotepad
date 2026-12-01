@@ -35,12 +35,16 @@ void LayoutChildren(HWND window) {
     }
     const int toolboxWidth = g_app.toolboxVisible && g_app.toolboxPanel ? std::min(Scale(g_app.toolboxWidth), std::max(0, width - Scale(320))) : 0;
     if (g_app.toolboxPanel) MoveWindow(g_app.toolboxPanel, width - toolboxWidth, contentY, toolboxWidth, contentHeight, TRUE);
-    int editorWidth = width - toolboxWidth;
+    // File tree: the left of the content area.
+    const int left = g_app.fileTreeVisible && g_app.fileTreePanel
+        ? std::min(Scale(g_app.fileTreeWidth), std::max(0, width - toolboxWidth - Scale(240))) : 0;
+    if (g_app.fileTreePanel) MoveWindow(g_app.fileTreePanel, 0, contentY, left, contentHeight, TRUE);
+    int editorWidth = width - toolboxWidth - left;
     // Live preview: to the right of the editor, left of the toolbox.
     if (HWND pane = PreviewPaneWindow()) {
         const int previewWidth = g_app.previewVisible ? std::max(Scale(160), editorWidth * (100 - g_app.previewEditorPercent) / 100) : 0;
         if (g_app.previewVisible) editorWidth = std::max(Scale(160), editorWidth - previewWidth);
-        MoveWindow(pane, editorWidth, contentY, g_app.previewVisible ? width - toolboxWidth - editorWidth : 0, contentHeight, TRUE);
+        MoveWindow(pane, left + editorWidth, contentY, g_app.previewVisible ? width - toolboxWidth - left - editorWidth : 0, contentHeight, TRUE);
     }
     HWND activeEditor = (g_app.activeIndex >= 0 && g_app.activeIndex < static_cast<int>(g_app.documents.size()))
         ? g_app.documents[static_cast<size_t>(g_app.activeIndex)].editor : nullptr;
@@ -52,13 +56,14 @@ void LayoutChildren(HWND window) {
     if (g_app.toolbar) MoveWindow(g_app.toolbar, 0, menuHeight, width, toolbarHeight, TRUE);
     if (g_app.tabs) MoveWindow(g_app.tabs, 0, tabY, width, tabHeight, TRUE);
     if (g_app.gutter) {
-        MoveWindow(g_app.gutter, 0, contentY, gutterWidth, contentHeight, TRUE);
+        MoveWindow(g_app.gutter, left, contentY, gutterWidth, contentHeight, TRUE);
         ShowWindow(g_app.gutter, g_app.showLineNumbers && !scintilla ? SW_SHOW : SW_HIDE);
     }
     const int inset = scintilla ? std::min(Scale(g_app.topSpacingPixels), std::max(0, contentHeight - Scale(40))) : 0;
-    g_app.editorRect = RECT{gutterWidth, contentY + inset, gutterWidth + std::max(0, editorWidth - gutterWidth), contentY + contentHeight};
-    g_app.editorInset = RECT{gutterWidth, contentY, g_app.editorRect.right, contentY + inset};
+    g_app.editorRect = RECT{left + gutterWidth, contentY + inset, left + gutterWidth + std::max(0, editorWidth - gutterWidth), contentY + contentHeight};
+    g_app.editorInset = RECT{left + gutterWidth, contentY, g_app.editorRect.right, contentY + inset};
     if (inset > 0) InvalidateRect(window, &g_app.editorInset, TRUE);
+    g_app.editorRect = SplitLayout(g_app.editorRect);  // with a split, the active editor's pane
     PositionEditor(activeEditor);
     MoveWindow(g_app.statusBar, 0, std::max(0, height - statusHeight), width, statusHeight, TRUE);
     UpdateStatusBar();
@@ -70,9 +75,14 @@ void SelectTab(int index) {
         return;
     }
 
-    if (g_app.activeIndex >= 0 && g_app.activeIndex < static_cast<int>(g_app.documents.size())) {
+    // Split view with two tabs: selecting the tab in the other pane only swaps
+    // which of the two is active; both stay where they are.
+    const bool hadActive = g_app.activeIndex >= 0 && g_app.activeIndex < static_cast<int>(g_app.documents.size());
+    const bool splitSwap = SplitSwapOnSelect(hadActive ? g_app.documents[static_cast<size_t>(g_app.activeIndex)].editor : nullptr,
+        g_app.documents[static_cast<size_t>(index)].editor);
+    if (hadActive) {
         CaptureEditorState(g_app.documents[static_cast<size_t>(g_app.activeIndex)]);
-        ShowWindow(g_app.documents[static_cast<size_t>(g_app.activeIndex)].editor, SW_HIDE);
+        if (!splitSwap) ShowWindow(g_app.documents[static_cast<size_t>(g_app.activeIndex)].editor, SW_HIDE);
     }
 
     g_app.activeIndex = index;
@@ -84,11 +94,11 @@ void SelectTab(int index) {
     }
     // Lay out for this document's line-number width before placing it, so its
     // editor is resized at most once (each resize lays a large document out again).
-    if (g_app.showLineNumbers && GutterWidthFor(document.editor) != g_app.gutterWidth) LayoutChildren(g_app.window);
+    if (splitSwap || (g_app.showLineNumbers && GutterWidthFor(document.editor) != g_app.gutterWidth)) LayoutChildren(g_app.window);
     else PositionEditor(document.editor);
     ShowWindow(document.editor, SW_SHOW);
     SetFocus(document.editor);
-    RestoreEditorState(document);
+    if (!splitSwap) RestoreEditorState(document);  // a visible pane keeps its caret and scroll position
     SyntaxColorVisible(document);
     ApplyCurrentLineHighlight(document);
     ApplyBracketMatchHighlight(document, true);
@@ -98,6 +108,8 @@ void SelectTab(int index) {
     g_app.stateDirty = true;
     UpdateWindowTitle();
     UpdatePreviewForActiveTab();
+    SplitSyncMirror();
+    FileTreeRevealActive();
 }
 
 void SelectAdjacentTab(int delta) {
@@ -280,6 +292,8 @@ bool SaveSessionFile() {
            << (g_app.showWhitespace ? 1 : 0) << '\t'
            << (g_app.showIndentGuides ? 1 : 0) << "\n";
     output << "COMPLETION\t" << (g_app.autoComplete ? 1 : 0) << "\n";
+    output << "FILETREE\t" << (g_app.fileTreeVisible ? 1 : 0) << '\t' << g_app.fileTreeWidth << '\t' << HexEncode(WideToUtf8(g_app.fileTreeRoot)) << "\n";
+    output << "SPLIT\t" << g_split.percent << "\n";
     output << "TOOLBOX\t" << (g_app.toolboxVisible ? 1 : 0) << '\t' << g_app.toolboxWidth << '\t' << g_app.toolboxMask << '\t' << g_app.toolboxTool << "\t3\n";
     if (!g_app.recentSymbols.empty()) output << "RECENT_SYMBOLS\t" << HexEncode(WideToUtf8(g_app.recentSymbols)) << "\n";
     output << "PREFERENCES\t" << (g_app.launchAtStartup ? 1 : 0) << '\t'
@@ -562,6 +576,7 @@ void DrawEditorGuides(HWND editor) {
 LRESULT CALLBACK EditorProc(HWND editor, UINT message, WPARAM wParam, LPARAM lParam) {
     const auto oldIt = g_editorProcs.find(editor);
     const WNDPROC oldProc = oldIt != g_editorProcs.end() ? oldIt->second : nullptr;
+    if (message == WM_SETFOCUS && editor == g_split.other) PostMessageW(g_app.window, kMessageSplitFocus, 0, reinterpret_cast<LPARAM>(editor));
     // The completion list and snippet placeholders take Tab, Enter, Esc and the arrows first.
     if (message == WM_KEYDOWN || message == WM_CHAR) {
         const int completion = CompletionHandleKey(editor, message, wParam);
@@ -1680,6 +1695,7 @@ bool CloseDocument(int index) {
     const fs::path snapshot = document.snapshotPath;
     CancelRecoveryWrite(snapshot);  // or a queued write would bring the file back
     CompletionEditorClosed(document.editor);
+    SplitDocumentClosing(document.editor);
     DestroyWindow(document.editor);
     g_app.documents.erase(g_app.documents.begin() + index);
     if (g_app.tabs) InvalidateRect(g_app.tabs, nullptr, FALSE);
@@ -1800,6 +1816,13 @@ void SetMenuState() {
     CheckMenuItem(menu, kIdViewIndentGuides, MF_BYCOMMAND |
         (g_app.showIndentGuides ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(menu, kIdToggleCompletion, MF_BYCOMMAND | (g_app.autoComplete ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(menu, kIdViewFileTree, MF_BYCOMMAND | (g_app.fileTreeVisible ? MF_CHECKED : MF_UNCHECKED));
+    EnableMenuItem(menu, kIdFileCloseFolder, MF_BYCOMMAND | (g_app.fileTreeRoot.empty() ? MF_GRAYED : MF_ENABLED));
+    CheckMenuItem(menu, kIdSplitVertical, MF_BYCOMMAND | (SplitActive() && g_split.orientation == 1 ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(menu, kIdSplitHorizontal, MF_BYCOMMAND | (SplitActive() && g_split.orientation == 2 ? MF_CHECKED : MF_UNCHECKED));
+    EnableMenuItem(menu, kIdSplitClose, MF_BYCOMMAND | (SplitActive() ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, kIdSplitWithNext, MF_BYCOMMAND | (g_app.documents.size() > 1 ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, kIdSplitFocusOther, MF_BYCOMMAND | (SplitActive() ? MF_ENABLED : MF_GRAYED));
     if (g_app.lineSpacingMenu) {
         for (int id = kIdLineSpacingSingle; id <= kIdLineSpacingCustom; ++id) {
             CheckMenuItem(g_app.lineSpacingMenu, id, MF_BYCOMMAND | MF_UNCHECKED);
@@ -1842,6 +1865,8 @@ HMENU CreateApplicationMenu() {
 
     AppendMenuW(file, MF_STRING, kIdFileNew, L"新建\tCtrl+N");
     AppendMenuW(file, MF_STRING, kIdFileOpen, L"打开...\tCtrl+O");
+    AppendMenuW(file, MF_STRING, kIdFileOpenFolder, L"打开文件夹...\tCtrl+Shift+O");
+    AppendMenuW(file, MF_STRING, kIdFileCloseFolder, L"关闭文件夹");
     AppendMenuW(file, MF_STRING, kIdFileSave, L"保存\tCtrl+S");
     AppendMenuW(file, MF_STRING, kIdFileSaveAs, L"另存为...\tCtrl+Shift+S");
     AppendMenuW(file, MF_STRING, kIdFileSaveAll, L"保存全部\tCtrl+Alt+S");
@@ -1930,6 +1955,14 @@ HMENU CreateApplicationMenu() {
     AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(view, MF_STRING, kIdViewWhitespace, L"显示空格和制表符");
     AppendMenuW(view, MF_STRING, kIdViewIndentGuides, L"显示缩进参考线");
+    AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(view, MF_STRING, kIdViewFileTree, L"文件树\tCtrl+B");
+    AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(view, MF_STRING, kIdSplitVertical, L"左右分屏");
+    AppendMenuW(view, MF_STRING, kIdSplitHorizontal, L"上下分屏");
+    AppendMenuW(view, MF_STRING, kIdSplitWithNext, L"与下一个标签并排");
+    AppendMenuW(view, MF_STRING, kIdSplitFocusOther, L"切换到分屏另一侧\tF6");
+    AppendMenuW(view, MF_STRING, kIdSplitClose, L"关闭分屏");
     AppendMenuW(view, MF_STRING, kIdViewFoldCurrent, L"折叠/展开当前代码块");
     AppendMenuW(view, MF_STRING, kIdViewUnfoldAll, L"展开全部代码块");
     AppendMenuW(lineSpacing, MF_STRING, kIdLineSpacingSingle, L"1.0 倍");
@@ -2049,6 +2082,16 @@ void LoadPersistedSession() {
             ParseInt(parts[1], activeIndex);
         } else if (parts[0] == "THEME" && parts.size() >= 2) {
             ParseInt(parts[1], persistedTheme);
+        } else if (parts[0] == "FILETREE" && parts.size() >= 3) {
+            int visible = 0, treeWidth = g_app.fileTreeWidth;
+            ParseInt(parts[1], visible);
+            ParseInt(parts[2], treeWidth);
+            g_app.fileTreeVisible = visible != 0;
+            g_app.fileTreeWidth = std::clamp(treeWidth, 140, 700);
+            if (parts.size() >= 4) g_app.fileTreeRoot = Utf8ToWide(HexDecode(parts[3]));
+        } else if (parts[0] == "SPLIT" && parts.size() >= 2) {
+            ParseInt(parts[1], g_split.percent);
+            g_split.percent = std::clamp(g_split.percent, 15, 85);
         } else if (parts[0] == "COMPLETION" && parts.size() >= 2) {
             int value = 1;
             ParseInt(parts[1], value);
@@ -2364,6 +2407,13 @@ void OpenCommandLineFiles() {
             continue;
         }
         if (!argument.empty() && argument[0] != L'-') {
+            // A folder opens in the file tree.
+            std::error_code error;
+            if (fs::is_directory(absolute(argument), error)) {
+                ShowFileTree(true);
+                FileTreeSetRoot(absolute(argument));
+                continue;
+            }
             OpenFileInNewTab(fs::path(absolute(argument)));
         }
     }

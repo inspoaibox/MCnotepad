@@ -367,6 +367,8 @@ void ApplyThemeToEditors(bool rehighlight = true) {
     RefreshChrome();
     if (g_app.settingsThemeCombo) SendMessageW(g_app.settingsThemeCombo, CB_SETCURSEL, ThemeOrderIndex(g_app.theme), 0);
     for (HWND window : {g_app.window, g_app.settingsWindow, g_app.gotoWindow}) ApplyWindowFrameTheme(window);
+    FileTreeApplyTheme();
+    SplitApplyTheme();
     if (g_app.window) {
         InvalidateRect(g_app.window, nullptr, TRUE);
         g_app.stateDirty = true;

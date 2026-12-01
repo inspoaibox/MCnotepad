@@ -661,6 +661,8 @@ std::vector<std::string> CompletionCandidates(int language, const std::string& p
 
 int LanguageOfEditor(HWND editor) {
     for (const TabDocument& document : g_app.documents) if (document.editor == editor) return EffectiveLanguage(document);
+    // The split view's second view shows the active tab's document.
+    if (const TabDocument* active = ActiveDocument()) return EffectiveLanguage(*active);
     return kLanguagePlain;
 }
 
