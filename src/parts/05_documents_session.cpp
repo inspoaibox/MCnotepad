@@ -615,6 +615,19 @@ LRESULT CALLBACK EditorProc(HWND editor, UINT message, WPARAM wParam, LPARAM lPa
             RecordMacroText(L"\r");
             return 0;
         }
+        // Scintilla with several carets: the WM_CHAR below types the break at each.
+        if (hasMultiCaret && IsScintillaEditor(editor)) return 0;
+    }
+    // Scintilla never saw a WM_KEYDOWN that was handled above, and then inserts
+    // the WM_CHAR '\r' that follows as a second line break (it does so for
+    // control characters whenever the last key down was not its own).
+    // Enter is always done on key down, so that character is dropped.
+    if (message == WM_CHAR && (wParam == L'\r' || wParam == L'\n') && IsScintillaEditor(editor)) {
+        bool hasMultiCaret = false;
+        for (const TabDocument& document : g_app.documents) {
+            if (document.editor == editor) hasMultiCaret = !document.multiCarets.empty();
+        }
+        if (!hasMultiCaret) return 0;
     }
     if (message == WM_KEYDOWN && (wParam == VK_BACK || wParam == VK_DELETE) &&
         ApplyMultiCaretBackspace(editor, wParam == VK_DELETE)) {
