@@ -279,7 +279,8 @@ bool SaveSessionFile() {
            << g_app.lineEndingIndex << '\t'
            << (g_app.showWhitespace ? 1 : 0) << '\t'
            << (g_app.showIndentGuides ? 1 : 0) << "\n";
-    output << "TOOLBOX\t" << (g_app.toolboxVisible ? 1 : 0) << '\t' << g_app.toolboxWidth << '\t' << g_app.toolboxMask << '\t' << g_app.toolboxTool << "\n";
+    output << "TOOLBOX\t" << (g_app.toolboxVisible ? 1 : 0) << '\t' << g_app.toolboxWidth << '\t' << g_app.toolboxMask << '\t' << g_app.toolboxTool << "\t1\n";
+    if (!g_app.recentSymbols.empty()) output << "RECENT_SYMBOLS\t" << HexEncode(WideToUtf8(g_app.recentSymbols)) << "\n";
     output << "PREFERENCES\t" << (g_app.launchAtStartup ? 1 : 0) << '\t'
            << static_cast<int>(g_app.closeBehavior) << '\t'
            << (g_app.previewTextTools ? 1 : 0) << '\t'
@@ -1921,6 +1922,7 @@ HMENU CreateApplicationMenu() {
     }
     AppendMenuW(run, MF_STRING, kIdToolbarRun, L"运行当前文件\tF5");
     AppendMenuW(tools, MF_STRING, kIdToggleToolbox, L"开发者工具箱\tCtrl+Shift+D");
+    AppendMenuW(tools, MF_STRING, kIdInsertSymbol, L"插入特殊符号...");
     AppendMenuW(tools, MF_STRING, kIdToolbarFormat, L"格式化 JSON\tShift+Alt+F");
     AppendMenuW(tools, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(tools, MF_STRING, kIdCompareWithFile, L"比较当前文件与...");
@@ -2044,9 +2046,13 @@ void LoadPersistedSession() {
             ParseInt(parts[4], tool);
             g_app.toolboxVisible = visible != 0;
             g_app.toolboxWidth = std::clamp(width, 260, 900);
-            g_app.toolboxMask = static_cast<unsigned>(mask) & 0x3FF;
-            if (!g_app.toolboxMask) g_app.toolboxMask = 0x3FF;
-            g_app.toolboxTool = std::clamp(tool, 0, 9);
+            g_app.toolboxMask = static_cast<unsigned>(mask) & 0x7FF;
+            // Sessions from before the symbol tool (no version field) show it too.
+            if (parts.size() < 6) g_app.toolboxMask |= 1u << 10;
+            if (!g_app.toolboxMask) g_app.toolboxMask = 0x7FF;
+            g_app.toolboxTool = std::clamp(tool, 0, 10);
+        } else if (parts[0] == "RECENT_SYMBOLS" && parts.size() >= 2) {
+            g_app.recentSymbols = Utf8ToWide(HexDecode(parts[1])).substr(0, 40);
         } else if (parts[0] == "PREVIEW" && parts.size() >= 3) {
             int autoOpen = 0, percent = 50;
             ParseInt(parts[1], autoOpen);

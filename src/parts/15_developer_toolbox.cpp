@@ -3,11 +3,28 @@
 // ===========================================================================
 
 enum ToolboxTool : int {
-    kToolJson = 0, kToolBase64, kToolUrl, kToolJwt, kToolTimestamp, kToolHash, kToolRegex, kToolUnicode, kToolHtml, kToolUuid, kToolCount
+    kToolJson = 0, kToolBase64, kToolUrl, kToolJwt, kToolTimestamp, kToolHash, kToolRegex, kToolUnicode, kToolHtml, kToolUuid, kToolSymbols, kToolCount
 };
 
 const wchar_t* const kToolboxNames[kToolCount] = {
-    L"JSON", L"Base64", L"URL", L"JWT 解码", L"时间戳", L"哈希 (MD5/SHA)", L"正则测试", L"Unicode 转义", L"HTML 实体", L"UUID 生成"};
+    L"JSON", L"Base64", L"URL", L"JWT 解码", L"时间戳", L"哈希 (MD5/SHA)", L"正则测试", L"Unicode 转义", L"HTML 实体", L"UUID 生成", L"特殊符号"};
+
+// Special symbols, by category (each character is one symbol; spaces only separate).
+struct SymbolCategory { const wchar_t* name; const wchar_t* symbols; };
+const SymbolCategory kSymbolCategories[] = {
+    {L"常用", L"，。、；：？！“”‘’（）【】《》—…·￥ ✓ ✗ ★ ☆ ● ○ ◆ ◇ ■ □ ▲ △ → ← ↑ ↓ ※ ° ℃ × ÷ ± ≈ ≠ ≤ ≥ ① ② ③ ④ ⑤ © ® ™"},
+    {L"标点", L"，。、；：？！…—～·“”‘’「」『』（）［］｛｝〔〕【】《》〈〉〖〗〘〙＂＇｀＾＿｜＼／＆＃＠＊＋－＝＜＞％ ‐ – ― ‖ ‥ ‧ ・ 〃 々 〆 〇 § ¶ † ‡ • ′ ″ ‵ 〝 〞 ‚ „ ‹ › « » ¡ ¿"},
+    {L"数学", L"＋－×÷＝≠≈≡≤≥＜＞≮≯±∓∞∝√∛∜∑∏∫∬∮∂∇∆∈∉∋⊂⊃⊆⊇∪∩∧∨¬∀∃∄∅∴∵∠⊥∥∽≌⊙°′″‰％½⅓⅔¼¾⅛⅜⅝⅞⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ₀₁₂₃₄₅₆₇₈₉ℵπ"},
+    {L"箭头", L"←↑→↓↔↕↖↗↘↙⇐⇑⇒⇓⇔⇕⟵⟶⟷⟸⟹⟺↚↛↜↝↞↠↢↣↤↦↩↪↫↬↰↱↲↳↴↵↶↷↺↻⇄⇅⇆⇇⇈⇉⇊➔➘➙➚➛➜➝➞➟➠➡➢➣➤➥➦➧➨⤴⤵"},
+    {L"序号", L"①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽⑾⑿⒀⒁⒂⒃⒄⒅⒆⒇⒈⒉⒊⒋⒌⒍⒎⒏⒐⒑㈠㈡㈢㈣㈤㈥㈦㈧㈨㈩ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹ❶❷❸❹❺❻❼❽❾❿ⒶⒷⒸⒹⒺⓐⓑⓒⓓⓔ"},
+    {L"单位货币", L"℃℉°Ω㎎㎏㎜㎝㎞㎡㎥㏄㎖㎘㎎㎐㎑㎒㎓㎾㏈㏑㏒‰‱№℡™©®℗¥￥$€£¢₩₽₹₤₱₫฿₿"},
+    {L"图形", L"★☆✦✧✩✪✫✬✭✮✯✰❋❀✿❁●○◎◉◐◑◒◓◇◆◈□■▢▣▤▥▦▧▨▩▪▫△▲▽▼◁◀▷▶◢◣◤◥♠♥♦♣♤♡♢♧✓✔✗✘☐☑☒♪♫♬♩☀☁☂☃☎☏✉✈⚠⚡☯☮♀♂"},
+    {L"制表符", L"─━│┃┄┅┆┇┈┉┊┋┌┍┎┏┐┑┒┓└┕┖┗┘┙┚┛├┝┞┟┠┡┢┣┤┥┦┧┨┩┪┫┬┭┮┯┰┱┲┳┴┵┶┷┸┹┺┻┼┽┾┿╀╁╂╃╄╅╆╇╈╉╊╋═║╒╓╔╕╖╗╘╙╚╛╜╝╞╟╠╡╢╣╤╥╦╧╨╩╪╫╬╭╮╯╰░▒▓█▀▄▌▐▁▂▃▄▅▆▇"},
+    {L"希腊字母", L"ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω"},
+    {L"拼音注音", L"āáǎàōóǒòēéěèīíǐìūúǔùǖǘǚǜüêńňǹḿĀÁǍÀŌÓǑÒĒÉĚÈĪÍǏÌŪÚǓÙǕǗǙǛÜㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦㄧㄨㄩ"},
+    {L"日文假名", L"あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンー"},
+};
+constexpr int kSymbolCategoryCount = static_cast<int>(sizeof(kSymbolCategories) / sizeof(kSymbolCategories[0]));
 
 std::vector<std::wstring> ToolboxActions(int tool) {
     switch (tool) {
@@ -16,19 +33,27 @@ std::vector<std::wstring> ToolboxActions(int tool) {
     case kToolUrl: return {L"编码", L"解码", L"解析 URL"};
     case kToolUnicode: return {L"转义 (\\uXXXX)", L"还原"};
     case kToolHtml: return {L"编码", L"解码"};
+    case kToolSymbols: {
+        std::vector<std::wstring> names{L"最近使用"};
+        for (const SymbolCategory& category : kSymbolCategories) names.emplace_back(category.name);
+        return names;
+    }
     default: return {};
     }
 }
 
 enum ToolboxControl : int {
     kTbTool = 4401, kTbAction, kTbPattern, kTbReplace, kTbIgnoreCase, kTbFollow, kTbTake, kTbInput, kTbOutput, kTbCopy, kTbApply,
-    kTbStatus, kTbClose, kTbCustomize, kTbPatternLabel, kTbReplaceLabel, kTbInputLabel, kTbOutputLabel, kTbTitle,
+    kTbStatus, kTbClose, kTbCustomize, kTbPatternLabel, kTbReplaceLabel, kTbInputLabel, kTbOutputLabel, kTbTitle, kTbSymbols,
 };
 
 struct ToolboxState {
     HWND panel = nullptr;
     HWND tool = nullptr, action = nullptr, pattern = nullptr, replace = nullptr, ignoreCase = nullptr, follow = nullptr;
     HWND input = nullptr, output = nullptr, status = nullptr;
+    HWND symbols = nullptr;      // the symbol grid (special symbols tool)
+    int symbolHover = -1;
+    int symbolScroll = 0;        // first visible row
     std::vector<int> shown;      // tools in the dropdown
     bool dragging = false;
     int dragStartX = 0, dragStartWidth = 0;
@@ -520,6 +545,8 @@ int ToolboxCurrentTool() {
     return index >= 0 && index < static_cast<LRESULT>(g_toolbox.shown.size()) ? g_toolbox.shown[static_cast<size_t>(index)] : kToolJson;
 }
 
+void UpdateSymbolScroll(HWND grid);
+
 void RunToolbox() {
     if (!g_toolbox.panel) return;
     const int tool = ToolboxCurrentTool();
@@ -589,6 +616,11 @@ void RunToolbox() {
         if (action == 1) status = L"解码了 " + std::to_wstring(count) + L" 处";
         break;
     }
+    case kToolSymbols:
+        UpdateSymbolScroll(g_toolbox.symbols);
+        InvalidateRect(g_toolbox.symbols, nullptr, FALSE);
+        status = L"点击符号插入到光标处（替换选中内容）";
+        break;
     case kToolUuid: {
         const int count = std::clamp(_wtoi(TrimSpace(input).c_str()), 1, 1000);
         for (int i = 0; i < count; ++i) {
@@ -658,6 +690,187 @@ void ToolboxApplyToEditor() {
     ShowNotice(L"已替换选中内容（可用 Ctrl+Z 撤销）；“跟随选中”已暂停");
 }
 
+// ---- Special symbols ---------------------------------------------------------------------
+// A grid of symbols by category; a click inserts the symbol at the editor's caret.
+
+std::wstring CurrentSymbols() {
+    const LRESULT category = SendMessageW(g_toolbox.action, CB_GETCURSEL, 0, 0);
+    std::wstring list = category <= 0 ? g_app.recentSymbols
+        : category - 1 < kSymbolCategoryCount ? kSymbolCategories[category - 1].symbols : L"";
+    list.erase(std::remove(list.begin(), list.end(), L' '), list.end());
+    return list;
+}
+
+int SymbolCell() { return Scale(32); }
+
+int SymbolColumns(HWND grid) {
+    RECT client{};
+    GetClientRect(grid, &client);
+    return std::max(1, static_cast<int>(client.right) / SymbolCell());
+}
+
+void UpdateSymbolScroll(HWND grid) {
+    RECT client{};
+    GetClientRect(grid, &client);
+    const int count = static_cast<int>(CurrentSymbols().size());
+    const int columns = SymbolColumns(grid);
+    const int rows = (count + columns - 1) / columns;
+    const int visible = std::max(1, static_cast<int>(client.bottom) / SymbolCell());
+    g_toolbox.symbolScroll = std::clamp(g_toolbox.symbolScroll, 0, std::max(0, rows - visible));
+    SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL, 0, std::max(0, rows - 1),
+        static_cast<UINT>(visible), g_toolbox.symbolScroll, 0};
+    SetScrollInfo(grid, SB_VERT, &info, TRUE);
+}
+
+int SymbolAt(HWND grid, POINT point) {
+    const int columns = SymbolColumns(grid);
+    const int column = point.x / SymbolCell();
+    if (point.x < 0 || point.y < 0 || column >= columns) return -1;
+    const int index = (point.y / SymbolCell() + g_toolbox.symbolScroll) * columns + column;
+    return index < static_cast<int>(CurrentSymbols().size()) ? index : -1;
+}
+
+std::wstring SymbolCode(wchar_t symbol) {
+    wchar_t code[16]{};
+    swprintf_s(code, L"U+%04X", static_cast<unsigned>(symbol));
+    return code;
+}
+
+void InsertSymbol(wchar_t symbol) {
+    HWND editor = ActiveEditor();
+    if (!editor) return;
+    ReplaceEditorSelection(editor, std::wstring(1, symbol));
+    std::wstring& recent = g_app.recentSymbols;
+    recent.erase(std::remove(recent.begin(), recent.end(), symbol), recent.end());
+    recent.insert(recent.begin(), symbol);
+    if (recent.size() > 40) recent.resize(40);
+    g_app.stateDirty = true;
+    SetWindowTextW(g_toolbox.status, (L"已插入 " + std::wstring(1, symbol) + L"（" + SymbolCode(symbol) + L"），可用 Ctrl+Z 撤销").c_str());
+    if (SendMessageW(g_toolbox.action, CB_GETCURSEL, 0, 0) == 0) {
+        UpdateSymbolScroll(g_toolbox.symbols);
+        InvalidateRect(g_toolbox.symbols, nullptr, FALSE);
+    }
+    SetFocus(editor);
+}
+
+HFONT SymbolFont() {
+    static HFONT font = nullptr;
+    static int height = 0;
+    if (height != Scale(19)) {
+        if (font) DeleteObject(font);
+        height = Scale(19);
+        font = CreateFontW(-height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI Symbol");
+    }
+    return font;
+}
+
+LRESULT CALLBACK SymbolGridProc(HWND grid, UINT message, WPARAM wParam, LPARAM lParam) {
+    switch (message) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_SIZE:
+        UpdateSymbolScroll(grid);
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        HDC dc = BeginPaint(grid, &paint);
+        RECT client{};
+        GetClientRect(grid, &client);
+        const ThemePalette& palette = CurrentPalette();
+        HBRUSH background = CreateSolidBrush(palette.controlBackground);
+        FillRect(dc, &client, background);
+        DeleteObject(background);
+        const std::wstring symbols = CurrentSymbols();
+        SetBkMode(dc, TRANSPARENT);
+        if (symbols.empty()) {
+            HGDIOBJ previous = SelectObject(dc, g_app.uiFont);
+            SetTextColor(dc, palette.statusText);
+            RECT text = client;
+            InflateRect(&text, -Scale(12), -Scale(12));
+            DrawTextW(dc, L"还没有使用过的符号。\n在其他分类中点击符号插入后，会显示在这里。", -1, &text, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+            SelectObject(dc, previous);
+        } else {
+            HGDIOBJ previous = SelectObject(dc, SymbolFont());
+            const int cell = SymbolCell(), columns = SymbolColumns(grid);
+            HBRUSH hover = CreateSolidBrush(palette.accentSoft);
+            for (int row = 0;; ++row) {
+                const int y = row * cell;
+                if (y >= client.bottom) break;
+                for (int column = 0; column < columns; ++column) {
+                    const int index = (row + g_toolbox.symbolScroll) * columns + column;
+                    if (index >= static_cast<int>(symbols.size())) break;
+                    RECT box{column * cell + Scale(1), y + Scale(1), (column + 1) * cell - Scale(1), y + cell - Scale(1)};
+                    if (index == g_toolbox.symbolHover) FillRect(dc, &box, hover);
+                    SetTextColor(dc, palette.controlText);
+                    DrawTextW(dc, &symbols[static_cast<size_t>(index)], 1, &box, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
+            }
+            DeleteObject(hover);
+            SelectObject(dc, previous);
+        }
+        EndPaint(grid, &paint);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        const int index = SymbolAt(grid, POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+        if (index != g_toolbox.symbolHover) {
+            g_toolbox.symbolHover = index;
+            InvalidateRect(grid, nullptr, FALSE);
+            if (index >= 0) {
+                const wchar_t symbol = CurrentSymbols()[static_cast<size_t>(index)];
+                SetWindowTextW(g_toolbox.status, (std::wstring(1, symbol) + L"  " + SymbolCode(symbol) + L"  点击插入到光标处").c_str());
+            }
+            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, grid, 0};
+            TrackMouseEvent(&track);
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        g_toolbox.symbolHover = -1;
+        InvalidateRect(grid, nullptr, FALSE);
+        return 0;
+    case WM_SETCURSOR:
+        if (g_toolbox.symbolHover >= 0) {
+            SetCursor(LoadCursorW(nullptr, IDC_HAND));
+            return TRUE;
+        }
+        break;
+    case WM_LBUTTONUP: {
+        const int index = SymbolAt(grid, POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+        if (index >= 0) InsertSymbol(CurrentSymbols()[static_cast<size_t>(index)]);
+        return 0;
+    }
+    case WM_MOUSEWHEEL:
+        g_toolbox.symbolScroll -= GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA * 3;
+        UpdateSymbolScroll(grid);
+        InvalidateRect(grid, nullptr, FALSE);
+        return 0;
+    case WM_VSCROLL: {
+        SCROLLINFO info{sizeof(info), SIF_ALL};
+        GetScrollInfo(grid, SB_VERT, &info);
+        int position = info.nPos;
+        switch (LOWORD(wParam)) {
+        case SB_LINEUP: --position; break;
+        case SB_LINEDOWN: ++position; break;
+        case SB_PAGEUP: position -= static_cast<int>(info.nPage); break;
+        case SB_PAGEDOWN: position += static_cast<int>(info.nPage); break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: position = info.nTrackPos; break;
+        case SB_TOP: position = 0; break;
+        case SB_BOTTOM: position = info.nMax; break;
+        default: break;
+        }
+        g_toolbox.symbolScroll = position;
+        UpdateSymbolScroll(grid);
+        InvalidateRect(grid, nullptr, FALSE);
+        return 0;
+    }
+    default:
+        break;
+    }
+    return DefWindowProcW(grid, message, wParam, lParam);
+}
+
 // ---- Panel -------------------------------------------------------------------------------
 
 void FillToolboxActions() {
@@ -669,6 +882,17 @@ void FillToolboxActions() {
     ShowWindow(g_toolbox.action, actions.empty() ? SW_HIDE : SW_SHOW);
     const bool regex = tool == kToolRegex;
     for (const int id : {kTbPattern, kTbReplace, kTbIgnoreCase, kTbPatternLabel, kTbReplaceLabel}) ShowWindow(GetDlgItem(g_toolbox.panel, id), regex ? SW_SHOW : SW_HIDE);
+    const bool symbols = tool == kToolSymbols;
+    for (const int id : {kTbInputLabel, kTbFollow, kTbTake, kTbInput, kTbOutputLabel, kTbOutput, kTbCopy, kTbApply}) {
+        ShowWindow(GetDlgItem(g_toolbox.panel, id), symbols ? SW_HIDE : SW_SHOW);
+    }
+    ShowWindow(g_toolbox.symbols, symbols ? SW_SHOW : SW_HIDE);
+    if (symbols) {
+        // Start on the recent symbols when there are any, else on the common ones.
+        SendMessageW(g_toolbox.action, CB_SETCURSEL, g_app.recentSymbols.empty() ? 1 : 0, 0);
+        g_toolbox.symbolScroll = 0;
+        UpdateSymbolScroll(g_toolbox.symbols);
+    }
     SetWindowTextW(GetDlgItem(g_toolbox.panel, kTbInputLabel), regex ? L"测试文本" : tool == kToolUuid ? L"生成数量" : L"输入");
     SendMessageW(g_toolbox.input, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tool == kToolTimestamp ? L"Unix 时间戳或日期；留空显示当前时间" : L""));
     g_app.toolboxTool = tool;
@@ -713,6 +937,12 @@ void LayoutToolbox() {
         y += rowH + Scale(6);
         MoveWindow(g_toolbox.ignoreCase, left, y, width, Scale(22), TRUE);
         y += Scale(28);
+    }
+    if (ToolboxCurrentTool() == kToolSymbols) {
+        const int statusY = static_cast<int>(client.bottom) - Scale(10) - Scale(20);
+        MoveWindow(g_toolbox.symbols, left, y, width, std::max(Scale(60), statusY - Scale(6) - y), TRUE);
+        MoveWindow(g_toolbox.status, left, statusY, width, Scale(20), TRUE);
+        return;
     }
     MoveWindow(GetDlgItem(panel, kTbInputLabel), left, y + Scale(3), Scale(70), Scale(20), TRUE);
     MoveWindow(g_toolbox.follow, left + Scale(72), y, width - Scale(72) - Scale(70), Scale(24), TRUE);
@@ -793,6 +1023,20 @@ LRESULT CALLBACK ToolboxProc(HWND panel, UINT message, WPARAM wParam, LPARAM lPa
         make(L"BUTTON", L"复制结果", WS_VISIBLE | WS_TABSTOP, kTbCopy);
         make(L"BUTTON", L"替换选中内容", WS_VISIBLE | WS_TABSTOP, kTbApply);
         g_toolbox.status = make(L"STATIC", nullptr, WS_VISIBLE | SS_NOPREFIX | SS_ENDELLIPSIS, kTbStatus);
+        {
+            static bool registered = false;
+            if (!registered) {
+                WNDCLASSW klass{};
+                klass.hInstance = g_app.instance;
+                klass.lpfnWndProc = Guarded<SymbolGridProc>;
+                klass.lpszClassName = L"MCnotepadSymbolGrid";
+                klass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+                registered = RegisterClassW(&klass) != 0;
+            }
+            g_toolbox.symbols = CreateWindowExW(0, L"MCnotepadSymbolGrid", nullptr, WS_CHILD | WS_VSCROLL, 0, 0, 0, 0, panel,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(kTbSymbols)), g_app.instance, nullptr);
+            if (g_app.darkTheme) SetWindowTheme(g_toolbox.symbols, L"DarkMode_Explorer", nullptr);
+        }
         for (HWND box : {g_toolbox.input, g_toolbox.output, g_toolbox.pattern, g_toolbox.replace}) {
             SendMessageW(box, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.editorFont), TRUE);
             SendMessageW(box, EM_SETLIMITTEXT, 0, 0);
@@ -896,7 +1140,10 @@ LRESULT CALLBACK ToolboxProc(HWND panel, UINT message, WPARAM wParam, LPARAM lPa
             if (code == CBN_SELCHANGE) { FillToolboxActions(); LayoutToolbox(); InvalidateRect(panel, nullptr, TRUE); RunToolbox(); g_app.stateDirty = true; }
             return 0;
         case kTbAction:
-            if (code == CBN_SELCHANGE) RunToolbox();
+            if (code == CBN_SELCHANGE) {
+                g_toolbox.symbolScroll = 0;
+                RunToolbox();
+            }
             return 0;
         case kTbInput: case kTbPattern: case kTbReplace:
             if (code == EN_CHANGE && !g_toolbox.settingInput) SetTimer(panel, kTimerToolboxRun, 200, nullptr);
@@ -945,6 +1192,20 @@ void ApplyToolboxTheme() {
     }, 0);
     LayoutToolbox();
     RedrawWindow(g_toolbox.panel, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE | RDW_FRAME);
+}
+
+void ToggleToolbox(bool show);
+
+// Tools menu: the toolbox, on the special symbols.
+void ShowSymbolTool() {
+    g_app.toolboxMask |= 1u << kToolSymbols;
+    g_app.toolboxTool = kToolSymbols;
+    if (g_toolbox.panel) FillToolboxTools();
+    ToggleToolbox(true);
+    FillToolboxTools();
+    LayoutToolbox();
+    RunToolbox();
+    if (HWND editor = ActiveEditor()) SetFocus(editor);
 }
 
 void ToggleToolbox(bool show) {

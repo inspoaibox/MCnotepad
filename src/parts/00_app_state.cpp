@@ -157,6 +157,7 @@ constexpr int kIdViewZoomIn = 1247;
 constexpr int kIdViewZoomOut = 1248;
 constexpr int kIdViewZoomReset = 1249;
 constexpr int kIdViewLivePreview = 1250;
+constexpr int kIdInsertSymbol = 1251;
 constexpr int kIdSearchHistoryFirst = 3101;  // ..3120
 // Text tools (Tools menu and editor right-click menu).
 enum TextToolId : int {
@@ -491,7 +492,8 @@ struct AppState {
     HWND toolboxPanel = nullptr;
     bool toolboxVisible = false;
     int toolboxWidth = 380;           // at 96 DPI
-    unsigned toolboxMask = 0x3FF;     // tools shown in the toolbox
+    unsigned toolboxMask = 0x7FF;     // tools shown in the toolbox
+    std::wstring recentSymbols;       // special symbols inserted lately, newest first
     int toolboxTool = 0;
     HWND searchPanel = nullptr;
     bool searchPanelVisible = false;
@@ -675,6 +677,7 @@ std::wstring ShortcutLabelForCommand(int command) {
     case kIdViewZoomOut: return L"视图：缩小字号";
     case kIdViewZoomReset: return L"视图：恢复默认字号";
     case kIdViewLivePreview: return L"视图：Markdown/HTML 预览";
+    case kIdInsertSymbol: return L"工具：插入特殊符号";
     case kIdViewNextBookmark: return L"视图：下一个书签";
     case kIdViewPreviousBookmark: return L"视图：上一个书签";
     case kIdViewClearBookmarks: return L"视图：清除书签";
@@ -916,6 +919,7 @@ LRESULT CALLBACK Guarded(HWND window, UINT message, WPARAM wParam, LPARAM lParam
 
 // Live preview (20_preview.cpp).
 void UpdatePreviewForActiveTab();
+void ShowSymbolTool();
 void ToggleLivePreview();
 void PreviewOnTextChanged(HWND editor);
 void PreviewOnEditorScrolled(HWND editor);

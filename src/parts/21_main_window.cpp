@@ -312,6 +312,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         case kIdCompareFolders: CompareFoldersCommand(); break;
         case kIdOpenLogViewer: OpenLogViewerCommand(); break;
         case kIdToggleToolbox: ToggleToolbox(!g_app.toolboxVisible); break;
+        case kIdInsertSymbol: ShowSymbolTool(); break;
         case kIdToolbarRun: RunActiveDocument(); break;
         case kIdToolbarEncoding:
             ShowEncodingMenu(ToolbarItemScreenRect(kIdToolbarEncoding));
