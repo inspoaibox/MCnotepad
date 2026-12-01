@@ -492,7 +492,7 @@ struct AppState {
     HWND toolboxPanel = nullptr;
     bool toolboxVisible = false;
     int toolboxWidth = 380;           // at 96 DPI
-    unsigned toolboxMask = 0x7FF;     // tools shown in the toolbox
+    unsigned toolboxMask = 0x7FFFF;   // tools shown in the toolbox
     std::wstring recentSymbols;       // special symbols inserted lately, newest first
     int toolboxTool = 0;
     HWND searchPanel = nullptr;

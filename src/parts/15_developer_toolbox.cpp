@@ -3,11 +3,21 @@
 // ===========================================================================
 
 enum ToolboxTool : int {
-    kToolJson = 0, kToolBase64, kToolUrl, kToolJwt, kToolTimestamp, kToolHash, kToolRegex, kToolUnicode, kToolHtml, kToolUuid, kToolSymbols, kToolCount
+    kToolJson = 0, kToolBase64, kToolUrl, kToolJwt, kToolTimestamp, kToolHash, kToolRegex, kToolUnicode, kToolHtml, kToolUuid, kToolSymbols,
+    kToolCase, kToolRadix, kToolColor, kToolSql, kToolXml, kToolConvert, kToolCodeGen, kToolStats, kToolCount
 };
 
 const wchar_t* const kToolboxNames[kToolCount] = {
-    L"JSON", L"Base64", L"URL", L"JWT 解码", L"时间戳", L"哈希 (MD5/SHA)", L"正则测试", L"Unicode 转义", L"HTML 实体", L"UUID 生成", L"特殊符号"};
+    L"JSON", L"Base64", L"URL", L"JWT 解码", L"时间戳", L"哈希 (MD5/SHA)", L"正则测试", L"Unicode 转义", L"HTML 实体", L"UUID 生成", L"特殊符号",
+    L"命名风格转换", L"进制转换", L"颜色转换", L"SQL 格式化", L"XML / HTML 格式化", L"格式互转 (JSON/YAML/CSV…)", L"JSON 生成类型代码", L"文本统计"};
+
+// Dropdown order: formatting, conversion, encoding, hashing, generating, text.
+const int kToolboxOrder[kToolCount] = {
+    kToolJson, kToolSql, kToolXml,
+    kToolConvert, kToolCodeGen, kToolCase, kToolRadix, kToolColor, kToolTimestamp,
+    kToolBase64, kToolUrl, kToolUnicode, kToolHtml, kToolJwt,
+    kToolHash, kToolUuid,
+    kToolStats, kToolRegex, kToolSymbols};
 
 // Special symbols, by category (each character is one symbol; spaces only separate).
 struct SymbolCategory { const wchar_t* name; const wchar_t* symbols; };
@@ -33,6 +43,16 @@ std::vector<std::wstring> ToolboxActions(int tool) {
     case kToolUrl: return {L"编码", L"解码", L"解析 URL"};
     case kToolUnicode: return {L"转义 (\\uXXXX)", L"还原"};
     case kToolHtml: return {L"编码", L"解码"};
+    case kToolCase: {
+        std::vector<std::wstring> names{L"全部格式"};
+        for (const wchar_t* name : kNamingStyleNames) names.emplace_back(name);
+        return names;
+    }
+    case kToolRadix: return {L"自动识别", L"按十进制", L"按十六进制", L"按二进制", L"按八进制"};
+    case kToolSql: return {L"格式化", L"压缩为一行"};
+    case kToolXml: return {L"格式化", L"压缩"};
+    case kToolConvert: return std::vector<std::wstring>(kConvertActionNames, kConvertActionNames + kConvActionCount);
+    case kToolCodeGen: return std::vector<std::wstring>(kCodeLanguageNames, kCodeLanguageNames + kCodeLanguageCount);
     case kToolSymbols: {
         std::vector<std::wstring> names{L"最近使用"};
         for (const SymbolCategory& category : kSymbolCategories) names.emplace_back(category.name);
@@ -44,7 +64,7 @@ std::vector<std::wstring> ToolboxActions(int tool) {
 
 enum ToolboxControl : int {
     kTbTool = 4401, kTbAction, kTbPattern, kTbReplace, kTbIgnoreCase, kTbFollow, kTbTake, kTbInput, kTbOutput, kTbCopy, kTbApply,
-    kTbStatus, kTbClose, kTbCustomize, kTbPatternLabel, kTbReplaceLabel, kTbInputLabel, kTbOutputLabel, kTbTitle, kTbSymbols,
+    kTbStatus, kTbClose, kTbCustomize, kTbPatternLabel, kTbReplaceLabel, kTbInputLabel, kTbOutputLabel, kTbTitle, kTbSymbols, kTbSwatch,
 };
 
 struct ToolboxState {
@@ -616,6 +636,14 @@ void RunToolbox() {
         if (action == 1) status = L"解码了 " + std::to_wstring(count) + L" 处";
         break;
     }
+    case kToolCase: RunNamingTool(input, action, output, status); break;
+    case kToolRadix: RunRadixTool(input, action, output, status); break;
+    case kToolColor: RunColorTool(input, output, status); break;
+    case kToolSql: RunSqlTool(input, action, output, status); break;
+    case kToolXml: RunMarkupTool(input, action, output, status); break;
+    case kToolConvert: RunConvertTool(input, action, output, status); break;
+    case kToolCodeGen: RunCodeGenTool(input, action, output, status); break;
+    case kToolStats: RunTextStatsTool(input, output, status); break;
     case kToolSymbols:
         UpdateSymbolScroll(g_toolbox.symbols);
         InvalidateRect(g_toolbox.symbols, nullptr, FALSE);
@@ -640,6 +668,10 @@ void RunToolbox() {
     }
     SetWindowTextW(g_toolbox.output, output.c_str());
     SetWindowTextW(g_toolbox.status, status.c_str());
+    if (HWND swatch = GetDlgItem(g_toolbox.panel, kTbSwatch)) {
+        ShowWindow(swatch, tool == kToolColor && g_toolColor >= 0 ? SW_SHOW : SW_HIDE);
+        InvalidateRect(swatch, nullptr, TRUE);
+    }
 }
 
 // ---- Selection ---------------------------------------------------------------------------
@@ -894,7 +926,16 @@ void FillToolboxActions() {
         UpdateSymbolScroll(g_toolbox.symbols);
     }
     SetWindowTextW(GetDlgItem(g_toolbox.panel, kTbInputLabel), regex ? L"测试文本" : tool == kToolUuid ? L"生成数量" : L"输入");
-    SendMessageW(g_toolbox.input, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tool == kToolTimestamp ? L"Unix 时间戳或日期；留空显示当前时间" : L""));
+    const wchar_t* cue = tool == kToolTimestamp ? L"Unix 时间戳或日期；留空显示当前时间"
+        : tool == kToolCase ? L"user_name、userName、user-name……多行逐行转换"
+        : tool == kToolRadix ? L"255、0xFF、0b1010，或 0xFF & 0x0F、1 << 10"
+        : tool == kToolColor ? L"#3B82F6、rgb(59,130,246)、hsl(217,91%,60%)"
+        : tool == kToolSql ? L"SELECT ... FROM ... WHERE ..."
+        : tool == kToolXml ? L"<root><item>...</item></root> 或 HTML"
+        : tool == kToolConvert ? L"按上方选择的方向粘贴内容"
+        : tool == kToolCodeGen ? L"粘贴接口返回的 JSON 示例"
+        : tool == kToolStats ? L"输入或选中要统计的文字" : L"";
+    SendMessageW(g_toolbox.input, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(cue));
     g_app.toolboxTool = tool;
 }
 
@@ -902,7 +943,7 @@ void FillToolboxTools() {
     SendMessageW(g_toolbox.tool, CB_RESETCONTENT, 0, 0);
     g_toolbox.shown.clear();
     int select = 0;
-    for (int tool = 0; tool < kToolCount; ++tool) {
+    for (const int tool : kToolboxOrder) {
         if (!(g_app.toolboxMask & (1u << tool))) continue;
         if (tool == g_app.toolboxTool) select = static_cast<int>(g_toolbox.shown.size());
         g_toolbox.shown.push_back(tool);
@@ -954,7 +995,8 @@ void LayoutToolbox() {
     const int inputHeight = available * 2 / 5;
     MoveWindow(g_toolbox.input, left, y, width, inputHeight, TRUE);
     y += inputHeight + Scale(8);
-    MoveWindow(GetDlgItem(panel, kTbOutputLabel), left, y, width, Scale(20), TRUE);
+    MoveWindow(GetDlgItem(panel, kTbOutputLabel), left, y, width - Scale(70), Scale(20), TRUE);
+    MoveWindow(GetDlgItem(panel, kTbSwatch), left + width - Scale(64), y + Scale(1), Scale(64), Scale(18), TRUE);
     y += Scale(22);
     MoveWindow(g_toolbox.output, left, y, width, available - inputHeight, TRUE);
     y = buttonsY;
@@ -1019,6 +1061,7 @@ LRESULT CALLBACK ToolboxProc(HWND panel, UINT message, WPARAM wParam, LPARAM lPa
         make(L"BUTTON", L"取选中", WS_VISIBLE | WS_TABSTOP, kTbTake);
         g_toolbox.input = make(L"EDIT", nullptr, WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, kTbInput, WS_EX_CLIENTEDGE);
         make(L"STATIC", L"结果", WS_VISIBLE | SS_NOPREFIX, kTbOutputLabel);
+        make(L"STATIC", nullptr, SS_NOPREFIX | WS_BORDER, kTbSwatch);
         g_toolbox.output = make(L"EDIT", nullptr, WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY, kTbOutput, WS_EX_CLIENTEDGE);
         make(L"BUTTON", L"复制结果", WS_VISIBLE | WS_TABSTOP, kTbCopy);
         make(L"BUTTON", L"替换选中内容", WS_VISIBLE | WS_TABSTOP, kTbApply);
@@ -1067,6 +1110,16 @@ LRESULT CALLBACK ToolboxProc(HWND panel, UINT message, WPARAM wParam, LPARAM lPa
     case WM_CTLCOLORSTATIC: {
         HDC dc = reinterpret_cast<HDC>(wParam);
         HWND control = reinterpret_cast<HWND>(lParam);
+        if (GetDlgCtrlID(control) == kTbSwatch) {
+            static HBRUSH swatch = nullptr;
+            static int color = -2;
+            if (color != g_toolColor) {
+                if (swatch) DeleteObject(swatch);
+                color = g_toolColor;
+                swatch = CreateSolidBrush(color >= 0 ? static_cast<COLORREF>(color) : CurrentPalette().toolbarBackground);
+            }
+            return reinterpret_cast<LRESULT>(swatch);
+        }
         if (control == g_toolbox.output) {
             SetTextColor(dc, CurrentPalette().editorText);
             SetBkColor(dc, CurrentPalette().controlBackground);

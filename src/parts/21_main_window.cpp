@@ -981,6 +981,40 @@ int RunSelfTests() {
             DestroyWindow(edit);
         }
     }
+    // Toolbox tools (14a_toolbox_tools.cpp).
+    {
+        failures += expect(ApplyNamingStyle(SplitIdentifierWords(L"HTTPServerError_code"), kNameCamel) == L"httpServerErrorCode" &&
+            ApplyNamingStyle(SplitIdentifierWords(L"orderItemId"), kNameConstant) == L"ORDER_ITEM_ID");
+        std::wstring out, status;
+        RunRadixTool(L"0xFF & 0x0F", 0, out, status);
+        failures += expect(out.find(L"0xF\r\n") != std::wstring::npos);
+        out.clear();
+        RunRadixTool(L"123456789012345678901234567890", 0, out, status);
+        failures += expect(out.find(L"0x18EE90FF6C373E0EE4E3F0AD2") != std::wstring::npos);
+        out.clear();
+        RunColorTool(L"rgba(255, 0, 0, 0.5)", out, status);
+        failures += expect(out.find(L"#FF000080") != std::wstring::npos && g_toolColor == static_cast<int>(RGB(255, 0, 0)));
+        failures += expect(FormatSql(L"select a,b -- c\nfrom t where x=-1 and count(*)>1", false) == L"SELECT a, b FROM t WHERE x = -1 AND COUNT(*) > 1");
+        bool html = false;
+        failures += expect(FormatMarkup(L"<a><b>x</b><c/></a>", true, html) == L"<a>\r\n  <b>x</b>\r\n  <c/>\r\n</a>" && !html);
+        // JSON -> YAML -> JSON keeps the data (types, nesting, awkward strings).
+        const std::wstring json = L"{\"s\":\"y: z\",\"v\":\"1.0\",\"n\":8,\"b\":true,\"z\":null,\"list\":[{\"k\":1},{\"k\":2}],\"e\":[]}";
+        std::wstring yaml, back, again;
+        RunConvertTool(json, kConvJsonYaml, yaml, status);
+        RunConvertTool(yaml, kConvYamlJson, back, status);
+        RunConvertTool(json, kConvYamlJson, again, status);  // JSON is flow YAML
+        DataValue original;
+        JsonReader(json).Read(original, status);
+        std::wstring expected;
+        WriteJson(original, 0, expected);
+        failures += expect(back == expected);
+        std::wstring csv;
+        RunConvertTool(L"id,code\r\n1,007", kConvCsvJson, csv, status);
+        failures += expect(csv.find(L"\"code\": \"007\"") != std::wstring::npos && csv.find(L"\"id\": 1") != std::wstring::npos);
+        std::wstring types;
+        RunCodeGenTool(L"{\"items\":[{\"qty\":1},{\"sku\":\"A\"}]}", kCodeTypeScript, types, status);
+        failures += expect(types.find(L"items: Item[];") != std::wstring::npos && types.find(L"qty?: number;") != std::wstring::npos);
+    }
     // Scintilla document editors answer the RichEdit messages the program
     // uses in UTF-16 positions with '\r' line breaks (00a_scintilla_editor.cpp).
     {

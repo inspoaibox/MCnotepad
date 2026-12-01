@@ -23,6 +23,7 @@
 #include "parts/12_search_engine.cpp"  // Find/replace in files: engine
 #include "parts/13_search_panel.cpp"  // Find/replace in files: panel UI
 #include "parts/14_search_replace_apply.cpp"  // Find/replace in files: preview, apply, undo
+#include "parts/14a_toolbox_tools.cpp"  // More toolbox tools: naming, bases, colours, SQL, XML, conversions, types
 #include "parts/15_developer_toolbox.cpp"  // Developer toolbox sidebar
 #include "parts/16_compare_models.cpp"  // Compare: line alignment, structured JSON/CSV/YAML models
 #include "parts/17_compare_window.cpp"  // Compare window and structured view
