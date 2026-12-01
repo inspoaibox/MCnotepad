@@ -1015,6 +1015,37 @@ int RunSelfTests() {
         RunCodeGenTool(L"{\"items\":[{\"qty\":1},{\"sku\":\"A\"}]}", kCodeTypeScript, types, status);
         failures += expect(types.find(L"items: Item[];") != std::wstring::npos && types.find(L"qty?: number;") != std::wstring::npos);
     }
+    // Second batch of toolbox tools: checked against published values.
+    {
+        std::wstring out, status;
+        RunHmacTool(L"The quick brown fox jumps over the lazy dog", kHmacSha256, L"key", out, status);
+        failures += expect(out.find(L"f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8") != std::wstring::npos);
+        failures += expect(Crc32("123456789") == 0xCBF43926u);
+        failures += expect(Base32Encode("foobar") == L"MZXW6YTBOI======" && Base58Encode("hello world") == L"StV1DL6CwTryKyV");
+        std::string bytes;
+        failures += expect(Base58Decode(L"StV1DL6CwTryKyV", bytes) && bytes == "hello world" && Base32Decode(L"MZXW6YTBOI======", bytes) && bytes == "foobar");
+        out.clear();
+        RunCryptoTool(L"hello \u4e16\u754c", kCryptoAesEncrypt, L"1234567890abcdef", L"abcdef9876543210", out, status);  // same as .NET Aes CBC
+        failures += expect(out.find(L"U9KW9wC7up5NJ7vzekNoGg==") != std::wstring::npos);
+        out.clear();
+        RunCryptoTool(L"25b13282b86cce73dfc837721e242291", kCryptoAesDecrypt, L"hex:31323334353637383930616263646566", L"", out, status);
+        failures += expect(out == L"hello \u4e16\u754c");
+        out.clear();
+        RunAmountTool(L"1010.05", out, status);
+        failures += expect(out.find(L"\u58f9\u4edf\u96f6\u58f9\u62fe\u5143\u96f6\u4f0d\u5206") != std::wstring::npos);  // 壹仟零壹拾元零伍分
+        out.clear();
+        RunAmountTool(L"100000001", out, status);
+        failures += expect(out.find(L"\u58f9\u4ebf\u96f6\u58f9\u5143\u6574") != std::wstring::npos);  // 壹亿零壹元整
+        out.clear();
+        RunCronTool(L"0 9 * * 1-5", out, status);
+        failures += expect(out.find(L"09:00:00") != std::wstring::npos && out.find(L"\u661f\u671f\u516d") == std::wstring::npos);  // never a Saturday
+        out.clear();
+        RunEscapeTool(L"a\"b\r\nc", kEscJson, out, status);
+        failures += expect(out == L"a\\\"b\\nc");
+        out.clear();
+        RunPasswordTool(L"24 3", kPwdStrong, out, status);
+        failures += expect(out.size() == 24 * 3 + 4);
+    }
     // Scintilla document editors answer the RichEdit messages the program
     // uses in UTF-16 positions with '\r' line breaks (00a_scintilla_editor.cpp).
     {

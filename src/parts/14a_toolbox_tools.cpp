@@ -1959,3 +1959,809 @@ void RunCodeGenTool(const std::wstring& input, int action, std::wstring& output,
     output = GenerateCode(inferrer.classes, language);
     status = L"生成了 " + std::to_wstring(inferrer.classes.size()) + L" 个类型；数组中各对象的字段已合并，缺少的字段标为可选";
 }
+
+
+// ===========================================================================
+// Second batch: encryption, HMAC, CRC32, Base32 / Base58, cron, escaping,
+// passwords, Chinese amounts and Data URIs.
+// ===========================================================================
+
+// ---- Bytes <-> text ----------------------------------------------------------------------
+
+std::wstring BytesToHex(const std::string& bytes, bool upper = false) {
+    const wchar_t* digits = upper ? L"0123456789ABCDEF" : L"0123456789abcdef";
+    std::wstring out;
+    out.reserve(bytes.size() * 2);
+    for (const unsigned char b : bytes) { out += digits[b >> 4]; out += digits[b & 15]; }
+    return out;
+}
+
+bool HexToBytes(std::wstring text, std::string& bytes) {
+    text.erase(std::remove_if(text.begin(), text.end(), [](wchar_t c) { return iswspace(c) || c == L':' || c == L'-'; }), text.end());
+    if (ToolLower(text).rfind(L"0x", 0) == 0) text.erase(0, 2);
+    if (text.empty() || text.size() % 2 || !std::all_of(text.begin(), text.end(), [](wchar_t c) { return iswxdigit(c); })) return false;
+    bytes.clear();
+    for (size_t i = 0; i < text.size(); i += 2) bytes += static_cast<char>(DigitValue(text[i]) * 16 + DigitValue(text[i + 1]));
+    return true;
+}
+
+std::wstring BytesToBase64(const std::string& bytes) {
+    static const char* table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::wstring out;
+    out.reserve((bytes.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        const uint32_t n = (static_cast<unsigned char>(bytes[i]) << 16) | (i + 1 < bytes.size() ? static_cast<unsigned char>(bytes[i + 1]) << 8 : 0) |
+                           (i + 2 < bytes.size() ? static_cast<unsigned char>(bytes[i + 2]) : 0);
+        out += static_cast<wchar_t>(table[(n >> 18) & 63]);
+        out += static_cast<wchar_t>(table[(n >> 12) & 63]);
+        out += i + 1 < bytes.size() ? static_cast<wchar_t>(table[(n >> 6) & 63]) : L'=';
+        out += i + 2 < bytes.size() ? static_cast<wchar_t>(table[n & 63]) : L'=';
+    }
+    return out;
+}
+
+bool Base64ToBytes(const std::wstring& text, std::string& bytes) {
+    bytes.clear();
+    uint32_t buffer = 0;
+    int bits = 0, count = 0;
+    for (const wchar_t c : text) {
+        int value;
+        if (c >= L'A' && c <= L'Z') value = c - L'A';
+        else if (c >= L'a' && c <= L'z') value = c - L'a' + 26;
+        else if (c >= L'0' && c <= L'9') value = c - L'0' + 52;
+        else if (c == L'+' || c == L'-') value = 62;
+        else if (c == L'/' || c == L'_') value = 63;
+        else if (c == L'=' || iswspace(c)) continue;
+        else return false;
+        buffer = (buffer << 6) | static_cast<uint32_t>(value);
+        bits += 6;
+        ++count;
+        if (bits >= 8) { bits -= 8; bytes += static_cast<char>((buffer >> bits) & 0xFF); }
+    }
+    return count > 0;
+}
+
+// Text shown for decrypted / decoded bytes: UTF-8 when it is, else hex.
+std::wstring BytesForDisplay(const std::string& bytes, bool& wasText) {
+    wasText = bytes.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0) > 0;
+    if (wasText && bytes.find('\0') != std::string::npos) wasText = false;
+    return wasText ? Utf8ToWide(bytes) : BytesToHex(bytes);
+}
+
+// A key / IV field: "hex:..." or "0x..." is hex, anything else is UTF-8 text.
+std::string KeyBytes(const std::wstring& text, bool& isHex) {
+    std::string bytes;
+    const std::wstring lower = ToolLower(ToolTrim(text));
+    isHex = false;
+    if ((lower.rfind(L"hex:", 0) == 0 && HexToBytes(ToolTrim(text).substr(4), bytes)) || (lower.rfind(L"0x", 0) == 0 && HexToBytes(ToolTrim(text), bytes))) {
+        isHex = true;
+        return bytes;
+    }
+    return WideToUtf8(text);
+}
+
+// ---- AES / DES / 3DES (Windows CNG) ------------------------------------------------------
+
+enum CryptoAction { kCryptoAesEncrypt, kCryptoAesDecrypt, kCryptoDesEncrypt, kCryptoDesDecrypt, kCrypto3DesEncrypt, kCrypto3DesDecrypt, kCryptoActionCount };
+const wchar_t* const kCryptoActionNames[kCryptoActionCount] = {L"AES 加密", L"AES 解密", L"DES 加密", L"DES 解密", L"3DES 加密", L"3DES 解密"};
+
+bool CngCipher(const wchar_t* algorithm, bool cbc, const std::string& key, std::string iv, const std::string& data, bool encrypt,
+    std::string& result, std::wstring& error) {
+    BCRYPT_ALG_HANDLE provider = nullptr;
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    bool ok = false;
+    if (BCryptOpenAlgorithmProvider(&provider, algorithm, nullptr, 0) != 0) { error = L"系统不支持该算法"; return false; }
+    const wchar_t* mode = cbc ? BCRYPT_CHAIN_MODE_CBC : BCRYPT_CHAIN_MODE_ECB;
+    BCryptSetProperty(provider, BCRYPT_CHAINING_MODE, reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(mode)),
+        static_cast<ULONG>((wcslen(mode) + 1) * sizeof(wchar_t)), 0);
+    DWORD blockLength = 0, got = 0;
+    BCryptGetProperty(provider, BCRYPT_BLOCK_LENGTH, reinterpret_cast<PUCHAR>(&blockLength), sizeof(blockLength), &got, 0);
+    if (BCryptGenerateSymmetricKey(provider, &handle, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(key.data())),
+            static_cast<ULONG>(key.size()), 0) != 0) {
+        error = L"密钥长度不对";
+    } else if (cbc && iv.size() != blockLength) {
+        error = L"IV 必须是 " + std::to_wstring(blockLength) + L" 字节（现在是 " + std::to_wstring(iv.size()) + L" 字节）";
+    } else {
+        const ULONG ivSize = cbc ? static_cast<ULONG>(iv.size()) : 0;
+        std::string ivCopy = iv;  // CNG updates the IV buffer
+        ULONG size = 0;
+        const auto run = [&](PUCHAR out, ULONG outSize, ULONG* written) {
+            std::string ivRun = ivCopy;
+            return encrypt
+                ? BCryptEncrypt(handle, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())), static_cast<ULONG>(data.size()), nullptr,
+                      cbc ? reinterpret_cast<PUCHAR>(ivRun.data()) : nullptr, ivSize, out, outSize, written, BCRYPT_BLOCK_PADDING)
+                : BCryptDecrypt(handle, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())), static_cast<ULONG>(data.size()), nullptr,
+                      cbc ? reinterpret_cast<PUCHAR>(ivRun.data()) : nullptr, ivSize, out, outSize, written, BCRYPT_BLOCK_PADDING);
+        };
+        if (run(nullptr, 0, &size) == 0) {
+            result.assign(size, '\0');
+            if (run(reinterpret_cast<PUCHAR>(result.data()), size, &size) == 0) {
+                result.resize(size);
+                ok = true;
+            } else {
+                error = encrypt ? L"加密失败" : L"解密失败：密钥、IV 或模式不对，或密文不完整";
+            }
+        } else {
+            error = encrypt ? L"加密失败" : L"解密失败：密文长度不是分组长度的整数倍";
+        }
+    }
+    if (handle) BCryptDestroyKey(handle);
+    BCryptCloseAlgorithmProvider(provider, 0);
+    return ok;
+}
+
+// key / iv are the toolbox's two extra fields. No IV = ECB, IV = CBC; PKCS7 padding.
+void RunCryptoTool(const std::wstring& input, int action, const std::wstring& keyText, const std::wstring& ivText,
+    std::wstring& output, std::wstring& status) {
+    const bool encrypt = action % 2 == 0;
+    const int family = action / 2;  // 0 AES, 1 DES, 2 3DES
+    const wchar_t* algorithm = family == 0 ? BCRYPT_AES_ALGORITHM : family == 1 ? BCRYPT_DES_ALGORITHM : BCRYPT_3DES_ALGORITHM;
+    const std::wstring name = family == 0 ? L"AES" : family == 1 ? L"DES" : L"3DES";
+    if (keyText.empty()) {
+        status = family == 0 ? L"填写密钥：16 / 24 / 32 个字符（AES-128 / 192 / 256），或 hex: 开头的十六进制"
+               : family == 1 ? L"填写密钥：8 个字符，或 hex: 开头的十六进制" : L"填写密钥：24 个字符，或 hex: 开头的十六进制";
+        return;
+    }
+    if (ToolTrim(input).empty()) { status = encrypt ? L"输入要加密的文字" : L"输入密文（Base64 或十六进制）"; return; }
+    bool keyHex = false, ivHex = false;
+    const std::string key = KeyBytes(keyText, keyHex);
+    const std::string iv = ToolTrim(ivText).empty() ? std::string() : KeyBytes(ivText, ivHex);
+    const bool keyOk = family == 0 ? (key.size() == 16 || key.size() == 24 || key.size() == 32) : family == 1 ? key.size() == 8 : (key.size() == 24 || key.size() == 16);
+    if (!keyOk) {
+        status = name + L" 密钥长度不对：现在是 " + std::to_wstring(key.size()) + L" 字节，需要 " +
+                 (family == 0 ? L"16 / 24 / 32" : family == 1 ? L"8" : L"16 / 24") + L" 字节";
+        return;
+    }
+    std::string data, result;
+    std::wstring error, cipherFormat;
+    if (encrypt) {
+        data = WideToUtf8(input);
+    } else {
+        const std::wstring trimmed = ToolTrim(input);
+        if (HexToBytes(trimmed, data)) cipherFormat = L"十六进制";
+        else if (Base64ToBytes(trimmed, data)) cipherFormat = L"Base64";
+        else { status = L"密文既不是 Base64 也不是十六进制"; return; }
+    }
+    if (!CngCipher(algorithm, !iv.empty(), key, iv, data, encrypt, result, error)) { status = error; return; }
+    const std::wstring mode = (iv.empty() ? L"ECB" : L"CBC") + std::wstring(L"，PKCS7 填充，密钥 ") + std::to_wstring(key.size() * 8) + L" 位";
+    if (encrypt) {
+        output = L"Base64：\r\n" + BytesToBase64(result) + L"\r\n\r\n十六进制：\r\n" + BytesToHex(result);
+        status = name + L" 已加密（" + mode + L"）";
+    } else {
+        bool text = false;
+        output = BytesForDisplay(result, text);
+        status = name + L" 已解密（" + mode + L"，密文按" + cipherFormat + L"识别）" + (text ? L"" : L"，结果不是文本，显示为十六进制");
+    }
+}
+
+// ---- HMAC --------------------------------------------------------------------------------
+
+enum HmacAction { kHmacSha256, kHmacSha1, kHmacSha512, kHmacSha384, kHmacMd5, kHmacActionCount };
+const wchar_t* const kHmacActionNames[kHmacActionCount] = {L"HMAC-SHA256", L"HMAC-SHA1", L"HMAC-SHA512", L"HMAC-SHA384", L"HMAC-MD5"};
+
+bool CngHmac(const wchar_t* algorithm, const std::string& key, const std::string& data, std::string& digest) {
+    BCRYPT_ALG_HANDLE provider = nullptr;
+    if (BCryptOpenAlgorithmProvider(&provider, algorithm, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) return false;
+    DWORD length = 0, got = 0;
+    BCryptGetProperty(provider, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&length), sizeof(length), &got, 0);
+    digest.assign(length, '\0');
+    const NTSTATUS status = BCryptHash(provider, reinterpret_cast<PUCHAR>(const_cast<char*>(key.data())), static_cast<ULONG>(key.size()),
+        reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())), static_cast<ULONG>(data.size()), reinterpret_cast<PUCHAR>(digest.data()), length);
+    BCryptCloseAlgorithmProvider(provider, 0);
+    return status == 0;
+}
+
+void RunHmacTool(const std::wstring& input, int action, const std::wstring& keyText, std::wstring& output, std::wstring& status) {
+    static const wchar_t* const algorithms[kHmacActionCount] = {BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA1_ALGORITHM, BCRYPT_SHA512_ALGORITHM,
+        BCRYPT_SHA384_ALGORITHM, BCRYPT_MD5_ALGORITHM};
+    if (keyText.empty()) { status = L"填写密钥（UTF-8 文本，或 hex: 开头的十六进制）"; return; }
+    bool keyHex = false;
+    const std::string key = KeyBytes(keyText, keyHex);
+    const std::string data = WideToUtf8(input);
+    std::string digest;
+    if (!CngHmac(algorithms[std::clamp(action, 0, kHmacActionCount - 1)], key, data, digest)) { status = L"计算失败"; return; }
+    output = L"十六进制（小写）：\r\n" + BytesToHex(digest) + L"\r\n\r\n十六进制（大写）：\r\n" + BytesToHex(digest, true) + L"\r\n\r\nBase64：\r\n" + BytesToBase64(digest);
+    status = std::wstring(kHmacActionNames[std::clamp(action, 0, kHmacActionCount - 1)]) + L"，消息 " + std::to_wstring(data.size()) +
+             L" 字节（UTF-8），密钥 " + std::to_wstring(key.size()) + L" 字节";
+}
+
+// ---- CRC32 -------------------------------------------------------------------------------
+
+uint32_t Crc32(const std::string& bytes) {
+    static uint32_t table[256] = {};
+    if (!table[1]) {
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+    }
+    uint32_t crc = 0xFFFFFFFFu;
+    for (const unsigned char b : bytes) crc = table[(crc ^ b) & 0xFF] ^ (crc >> 8);
+    return crc ^ 0xFFFFFFFFu;
+}
+
+// ---- Base32 / Base58 ---------------------------------------------------------------------
+
+enum BaseNAction { kBase32Encode, kBase32Decode, kBase58Encode, kBase58Decode, kBaseNActionCount };
+const wchar_t* const kBaseNActionNames[kBaseNActionCount] = {L"Base32 编码", L"Base32 解码", L"Base58 编码", L"Base58 解码"};
+
+std::wstring Base32Encode(const std::string& bytes) {
+    static const wchar_t* alphabet = L"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    std::wstring out;
+    uint64_t buffer = 0;
+    int bits = 0;
+    for (const unsigned char b : bytes) {
+        buffer = (buffer << 8) | b;
+        bits += 8;
+        while (bits >= 5) { bits -= 5; out += alphabet[(buffer >> bits) & 31]; }
+    }
+    if (bits > 0) out += alphabet[(buffer << (5 - bits)) & 31];
+    while (out.size() % 8) out += L'=';
+    return out;
+}
+
+bool Base32Decode(const std::wstring& text, std::string& bytes) {
+    bytes.clear();
+    uint64_t buffer = 0;
+    int bits = 0, count = 0;
+    for (wchar_t c : text) {
+        if (c == L'=' || iswspace(c) || c == L'-') continue;
+        c = static_cast<wchar_t>(towupper(c));
+        int value;
+        if (c >= L'A' && c <= L'Z') value = c - L'A';
+        else if (c >= L'2' && c <= L'7') value = c - L'2' + 26;
+        else return false;
+        buffer = (buffer << 5) | static_cast<uint64_t>(value);
+        bits += 5;
+        ++count;
+        if (bits >= 8) { bits -= 8; bytes += static_cast<char>((buffer >> bits) & 0xFF); }
+    }
+    return count > 0;
+}
+
+const wchar_t* const kBase58Alphabet = L"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+std::wstring Base58Encode(const std::string& bytes) {
+    size_t zeros = 0;
+    while (zeros < bytes.size() && bytes[zeros] == 0) ++zeros;
+    std::vector<unsigned char> digits;  // base 58, little-endian
+    for (size_t i = zeros; i < bytes.size(); ++i) {
+        uint32_t carry = static_cast<unsigned char>(bytes[i]);
+        for (unsigned char& d : digits) { carry += static_cast<uint32_t>(d) << 8; d = static_cast<unsigned char>(carry % 58); carry /= 58; }
+        while (carry) { digits.push_back(static_cast<unsigned char>(carry % 58)); carry /= 58; }
+    }
+    std::wstring out(zeros, L'1');
+    for (size_t i = digits.size(); i-- > 0;) out += kBase58Alphabet[digits[i]];
+    return out;
+}
+
+bool Base58Decode(const std::wstring& text, std::string& bytes) {
+    const std::wstring trimmed = ToolTrim(text);
+    if (trimmed.empty()) return false;
+    size_t zeros = 0;
+    while (zeros < trimmed.size() && trimmed[zeros] == L'1') ++zeros;
+    std::vector<unsigned char> digits;  // base 256, little-endian
+    for (size_t i = zeros; i < trimmed.size(); ++i) {
+        const wchar_t* at = wcschr(kBase58Alphabet, trimmed[i]);
+        if (!at || !*at) return false;
+        uint32_t carry = static_cast<uint32_t>(at - kBase58Alphabet);
+        for (unsigned char& d : digits) { carry += static_cast<uint32_t>(d) * 58; d = static_cast<unsigned char>(carry & 0xFF); carry >>= 8; }
+        while (carry) { digits.push_back(static_cast<unsigned char>(carry & 0xFF)); carry >>= 8; }
+    }
+    bytes.assign(zeros, '\0');
+    for (size_t i = digits.size(); i-- > 0;) bytes += static_cast<char>(digits[i]);
+    return true;
+}
+
+void RunBaseNTool(const std::wstring& input, int action, std::wstring& output, std::wstring& status) {
+    if (input.empty()) { status = L"输入文字（编码）或编码结果（解码），按 UTF-8 处理"; return; }
+    std::string bytes;
+    switch (action) {
+    case kBase32Encode: output = Base32Encode(WideToUtf8(input)); status = L"RFC 4648 Base32"; return;
+    case kBase58Encode: output = Base58Encode(WideToUtf8(input)); status = L"Base58（比特币字母表）"; return;
+    case kBase32Decode:
+    case kBase58Decode: {
+        const bool ok = action == kBase32Decode ? Base32Decode(input, bytes) : Base58Decode(input, bytes);
+        if (!ok) { status = action == kBase32Decode ? L"不是有效的 Base32" : L"不是有效的 Base58"; return; }
+        bool text = false;
+        output = BytesForDisplay(bytes, text);
+        status = L"解码出 " + std::to_wstring(bytes.size()) + L" 字节" + (text ? L"" : L"，不是 UTF-8 文本，显示为十六进制");
+        return;
+    }
+    default: return;
+    }
+}
+
+// ---- Cron --------------------------------------------------------------------------------
+
+struct CronField {
+    std::vector<bool> allowed;
+    bool any = true;        // "*" or "?"
+    bool lastDay = false;   // L in day of month
+    int nthWeekday = 0;     // 2#3 -> weekday 2, nth 3
+    int nth = 0;
+    int lastWeekday = -1;   // 5L -> last Friday
+    std::wstring text;
+};
+
+bool ParseCronField(std::wstring text, int low, int high, const std::vector<std::wstring>& names, bool weekday, CronField& field, std::wstring& error) {
+    field.text = text;
+    field.allowed.assign(static_cast<size_t>(high) + 2, false);
+    text = ToolUpper(text);
+    for (size_t i = 0; i < names.size(); ++i) {
+        for (size_t at; (at = text.find(names[i])) != std::wstring::npos;) text.replace(at, names[i].size(), std::to_wstring(low + static_cast<int>(i)));
+    }
+    if (text == L"*" || text == L"?") {
+        std::fill(field.allowed.begin() + low, field.allowed.begin() + high + 1, true);
+        if (weekday) field.allowed[7] = true;
+        return true;
+    }
+    field.any = false;
+    if (text == L"L" && !weekday) { field.lastDay = true; return true; }
+    if (weekday && text.find(L'#') != std::wstring::npos) {
+        field.nthWeekday = _wtoi(text.c_str()) % 7;
+        field.nth = _wtoi(text.substr(text.find(L'#') + 1).c_str());
+        if (field.nth < 1 || field.nth > 5) { error = L"“#”后应为 1 到 5"; return false; }
+        return true;
+    }
+    if (weekday && text.size() >= 2 && text.back() == L'L') { field.lastWeekday = _wtoi(text.c_str()) % 7; return true; }
+    if (text.find(L'W') != std::wstring::npos || text.find(L'L') != std::wstring::npos) { error = L"暂不支持 " + field.text; return false; }
+    std::wistringstream parts(text);
+    for (std::wstring part; std::getline(parts, part, L',');) {
+        int step = 1;
+        const size_t slash = part.find(L'/');
+        if (slash != std::wstring::npos) { step = _wtoi(part.substr(slash + 1).c_str()); part = part.substr(0, slash); }
+        int from = low, to = high;
+        if (part != L"*" && part != L"?") {
+            const size_t dash = part.find(L'-');
+            if (part.empty() || !iswdigit(part[0])) { error = L"无法识别“" + field.text + L"”"; return false; }
+            from = _wtoi(part.c_str());
+            to = dash == std::wstring::npos ? (slash == std::wstring::npos ? from : high) : _wtoi(part.substr(dash + 1).c_str());
+        }
+        const int max = weekday ? 7 : high;
+        if (step < 1 || from < low || to > max || from > to) { error = L"“" + field.text + L"”超出范围 " + std::to_wstring(low) + L"-" + std::to_wstring(high); return false; }
+        for (int v = from; v <= to; v += step) field.allowed[static_cast<size_t>(v)] = true;
+    }
+    if (weekday && field.allowed[7]) field.allowed[0] = true;  // 7 = Sunday
+    return true;
+}
+
+std::wstring DescribeCronField(const CronField& field, const wchar_t* unit, const std::vector<std::wstring>& labels = {}) {
+    const std::wstring& t = field.text;
+    const auto label = [&](const std::wstring& v) {
+        const int n = _wtoi(v.c_str());
+        return !labels.empty() && n >= 0 && n < static_cast<int>(labels.size()) && iswdigit(v[0]) ? labels[static_cast<size_t>(n)] : v + unit;
+    };
+    if (t.find(L'/') != std::wstring::npos) {
+        const std::wstring start = t.substr(0, t.find(L'/'));
+        return L"每 " + t.substr(t.find(L'/') + 1) + L" " + unit + (start == L"*" || start == L"0" ? L"" : L"（从 " + label(start) + L" 起）");
+    }
+    if (t.find(L'-') != std::wstring::npos && t.find(L',') == std::wstring::npos)
+        return label(t.substr(0, t.find(L'-'))) + L" 至 " + label(t.substr(t.find(L'-') + 1));
+    std::wstring out;
+    std::wistringstream parts(t);
+    for (std::wstring part; std::getline(parts, part, L',');) out += (out.empty() ? L"" : L"、") + label(part);
+    return out;
+}
+
+void RunCronTool(const std::wstring& input, std::wstring& output, std::wstring& status) {
+    std::vector<std::wstring> parts;
+    std::wistringstream stream(ToolTrim(input));
+    for (std::wstring part; stream >> part;) parts.push_back(part);
+    if (parts.empty()) { status = L"输入 cron 表达式，如 0 9 * * 1-5（5 段：分 时 日 月 周），或 6 / 7 段（带秒、年）"; return; }
+    if (parts.size() == 1 && parts[0][0] == L'@') {
+        static const std::unordered_map<std::wstring, std::wstring> macros = {{L"@yearly", L"0 0 1 1 *"}, {L"@annually", L"0 0 1 1 *"},
+            {L"@monthly", L"0 0 1 * *"}, {L"@weekly", L"0 0 * * 0"}, {L"@daily", L"0 0 * * *"}, {L"@midnight", L"0 0 * * *"}, {L"@hourly", L"0 * * * *"}};
+        const auto it = macros.find(ToolLower(parts[0]));
+        if (it == macros.end()) { status = L"无法识别 " + parts[0]; return; }
+        RunCronTool(it->second, output, status);
+        return;
+    }
+    if (parts.size() < 5 || parts.size() > 7) { status = L"应为 5、6 或 7 段，现在是 " + std::to_wstring(parts.size()) + L" 段"; return; }
+    const bool seconds = parts.size() >= 6;
+    if (!seconds) parts.insert(parts.begin(), L"0");
+    if (parts.size() == 6) parts.push_back(L"*");
+    static const std::vector<std::wstring> months = {L"", L"JAN", L"FEB", L"MAR", L"APR", L"MAY", L"JUN", L"JUL", L"AUG", L"SEP", L"OCT", L"NOV", L"DEC"};
+    static const std::vector<std::wstring> days = {L"SUN", L"MON", L"TUE", L"WED", L"THU", L"FRI", L"SAT"};
+    static const std::vector<std::wstring> weekLabels = {L"周日", L"周一", L"周二", L"周三", L"周四", L"周五", L"周六", L"周日"};
+    CronField sec, minute, hour, dom, month, dow;
+    std::wstring error;
+    // Quartz counts weekdays 1-7 from Sunday when there are seconds; plain cron 0-6.
+    std::wstring dowText = parts[5];
+    if (seconds && dowText != L"*" && dowText != L"?") {
+        std::wstring shifted;
+        for (size_t i = 0; i < dowText.size(); ++i) {
+            if (iswdigit(dowText[i]) && (i == 0 || dowText[i - 1] != L'#')) shifted += static_cast<wchar_t>(L'0' + (dowText[i] - L'0' + 6) % 7);
+            else shifted += dowText[i];
+        }
+        dowText = shifted;
+    }
+    if (!ParseCronField(parts[0], 0, 59, {}, false, sec, error) || !ParseCronField(parts[1], 0, 59, {}, false, minute, error) ||
+        !ParseCronField(parts[2], 0, 23, {}, false, hour, error) || !ParseCronField(parts[3], 1, 31, {}, false, dom, error) ||
+        !ParseCronField(parts[4], 1, 12, std::vector<std::wstring>(months.begin() + 1, months.end()), false, month, error) ||
+        !ParseCronField(dowText, 0, 6, days, true, dow, error)) {
+        status = error;
+        return;
+    }
+    // Description.
+    std::wstring when;
+    if (!month.any) when += DescribeCronField(month, L"月") + L" ";
+    if (dom.lastDay) when += L"每月最后一天 ";
+    else if (!dom.any) when += L"每月 " + DescribeCronField(dom, L"日") + L" ";
+    if (dow.nth) when += L"每月第 " + std::to_wstring(dow.nth) + L" 个" + weekLabels[static_cast<size_t>(dow.nthWeekday)] + L" ";
+    else if (dow.lastWeekday >= 0) when += L"每月最后一个" + weekLabels[static_cast<size_t>(dow.lastWeekday)] + L" ";
+    else if (!dow.any) when += DescribeCronField(dow, L"", weekLabels) + L" ";
+    if (when.empty()) when = L"每天 ";
+    const bool fixedTime = hour.text.find_first_of(L"*/,-") == std::wstring::npos && minute.text.find_first_of(L"*/,-") == std::wstring::npos &&
+                           sec.text.find_first_of(L"*/,-") == std::wstring::npos;
+    if (fixedTime) {
+        wchar_t time[32]{};
+        swprintf_s(time, seconds && _wtoi(sec.text.c_str()) ? L"%02d:%02d:%02d" : L"%02d:%02d", _wtoi(hour.text.c_str()), _wtoi(minute.text.c_str()), _wtoi(sec.text.c_str()));
+        when += time;
+    } else {
+        when += hour.any ? L"每小时" : DescribeCronField(hour, L"点");
+        when += minute.any ? L" 每分钟" : L" " + DescribeCronField(minute, L"分");
+        if (seconds) when += sec.any ? L" 每秒" : (sec.text == L"0" ? L"" : L" " + DescribeCronField(sec, L"秒"));
+    }
+    output = L"含义：" + when + L"\r\n";
+    if (!parts[6].empty() && parts[6] != L"*") output += L"年份：" + parts[6] + L"（下次运行时间未考虑年份限制）\r\n";
+    output += L"\r\n接下来 5 次运行：\r\n";
+    // Next runs, from now.
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    std::tm day{};
+    day.tm_year = now.wYear - 1900;
+    day.tm_mon = now.wMonth - 1;
+    day.tm_mday = now.wDay;
+    day.tm_hour = 12;
+    int found = 0;
+    static const wchar_t* weekNames[] = {L"日", L"一", L"二", L"三", L"四", L"五", L"六"};
+    for (int offset = 0; offset < 366 * 8 && found < 5; ++offset) {
+        std::tm d = day;
+        d.tm_mday += offset;
+        std::mktime(&d);
+        const int y = d.tm_year + 1900, m = d.tm_mon + 1, dd = d.tm_mday, w = d.tm_wday;
+        if (!month.allowed[static_cast<size_t>(m)]) continue;
+        std::tm next = d;
+        next.tm_mday += 1;
+        std::mktime(&next);
+        const bool isLastDay = next.tm_mday == 1;
+        bool domMatch = dom.lastDay ? isLastDay : dom.allowed[static_cast<size_t>(dd)];
+        bool dowMatch = dow.nth ? (w == dow.nthWeekday && (dd - 1) / 7 + 1 == dow.nth)
+                      : dow.lastWeekday >= 0 ? (w == dow.lastWeekday && [&] { std::tm later = d; later.tm_mday += 7; std::mktime(&later); return later.tm_mon != d.tm_mon; }())
+                      : dow.allowed[static_cast<size_t>(w)];
+        const bool domRestricted = !dom.any, dowRestricted = !dow.any;
+        const bool dayMatch = domRestricted && dowRestricted ? (domMatch || dowMatch) : domRestricted ? domMatch : dowRestricted ? dowMatch : true;
+        if (!dayMatch) continue;
+        for (int h = 0; h < 24 && found < 5; ++h) {
+            if (!hour.allowed[static_cast<size_t>(h)]) continue;
+            for (int mi = 0; mi < 60 && found < 5; ++mi) {
+                if (!minute.allowed[static_cast<size_t>(mi)]) continue;
+                for (int s = 0; s < 60 && found < 5; ++s) {
+                    if (!sec.allowed[static_cast<size_t>(s)]) continue;
+                    if (offset == 0 && (h < now.wHour || (h == now.wHour && (mi < now.wMinute || (mi == now.wMinute && s <= now.wSecond))))) continue;
+                    wchar_t line[64]{};
+                    swprintf_s(line, L"%04d-%02d-%02d %02d:%02d:%02d  星期%s\r\n", y, m, dd, h, mi, s, weekNames[w]);
+                    output += line;
+                    ++found;
+                }
+            }
+        }
+    }
+    if (!found) output += L"（未来 8 年内没有匹配的时间）\r\n";
+    while (!output.empty() && (output.back() == L'\n' || output.back() == L'\r')) output.pop_back();
+    status = seconds ? L"按 Quartz / Spring 格式解析（秒 分 时 日 月 周 [年]，周 1 = 周日）" : L"按 Linux crontab 格式解析（分 时 日 月 周，周 0 = 周日）";
+}
+
+// ---- String escaping ---------------------------------------------------------------------
+
+enum EscapeAction { kEscJson, kUnescJson, kEscC, kUnescC, kEscRegex, kEscSql, kEscShell, kEscXml, kEscapeActionCount };
+const wchar_t* const kEscapeActionNames[kEscapeActionCount] = {
+    L"JSON 字符串转义", L"JSON 字符串还原", L"C / Java / JS 转义", L"C / Java / JS 还原", L"正则特殊字符转义", L"SQL 字符串转义（' → ''）",
+    L"Shell 单引号包裹", L"XML 属性转义"};
+
+std::wstring CUnescape(const std::wstring& text, bool& ok) {
+    ok = true;
+    std::wstring out;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != L'\\' || i + 1 >= text.size()) { out += text[i]; continue; }
+        const wchar_t e = text[++i];
+        switch (e) {
+        case L'n': out += L'\n'; break;
+        case L'r': out += L'\r'; break;
+        case L't': out += L'\t'; break;
+        case L'b': out += L'\b'; break;
+        case L'f': out += L'\f'; break;
+        case L'v': out += L'\v'; break;
+        case L'0': out += L'\0'; break;
+        case L'u':
+            if (i + 4 < text.size() && iswxdigit(text[i + 1]) && iswxdigit(text[i + 2]) && iswxdigit(text[i + 3]) && iswxdigit(text[i + 4])) {
+                out += static_cast<wchar_t>(wcstoul(text.substr(i + 1, 4).c_str(), nullptr, 16));
+                i += 4;
+            } else {
+                ok = false;
+                out += L"\\u";
+            }
+            break;
+        case L'x':
+            if (i + 2 < text.size() && iswxdigit(text[i + 1]) && iswxdigit(text[i + 2])) {
+                out += static_cast<wchar_t>(wcstoul(text.substr(i + 1, 2).c_str(), nullptr, 16));
+                i += 2;
+            } else {
+                ok = false;
+                out += L"\\x";
+            }
+            break;
+        default: out += e; break;  // \" \' \\ \/
+        }
+    }
+    return out;
+}
+
+void RunEscapeTool(const std::wstring& input, int action, std::wstring& output, std::wstring& status) {
+    if (input.empty()) { status = L"输入要转义或还原的文字"; return; }
+    std::wstring text = input;
+    bool ok = true;
+    switch (action) {
+    case kEscJson: {
+        std::wstring normalized;
+        for (size_t i = 0; i < text.size(); ++i) { if (text[i] == L'\r' && i + 1 < text.size() && text[i + 1] == L'\n') continue; normalized += text[i]; }
+        output = JsonQuote(normalized);
+        output = output.substr(1, output.size() - 2);
+        status = L"可直接放进 JSON 的双引号中";
+        break;
+    }
+    case kUnescJson:
+    case kUnescC: {
+        std::wstring body = ToolTrim(text);
+        if (body.size() >= 2 && ((body.front() == L'"' && body.back() == L'"') || (body.front() == L'\'' && body.back() == L'\''))) body = body.substr(1, body.size() - 2);
+        output = ToolJoin(ToolLines(CUnescape(body, ok)));
+        status = ok ? L"已还原" : L"有无法识别的 \\u / \\x 转义，已原样保留";
+        break;
+    }
+    case kEscC:
+        for (size_t i = 0; i < text.size(); ++i) {
+            const wchar_t c = text[i];
+            if (c == L'\r' && i + 1 < text.size() && text[i + 1] == L'\n') continue;
+            switch (c) {
+            case L'\\': output += L"\\\\"; break;
+            case L'"': output += L"\\\""; break;
+            case L'\'': output += L"\\'"; break;
+            case L'\n': output += L"\\n"; break;
+            case L'\r': output += L"\\r"; break;
+            case L'\t': output += L"\\t"; break;
+            default:
+                if (c < 0x20) { wchar_t buffer[8]{}; swprintf_s(buffer, L"\\u%04X", static_cast<unsigned>(c)); output += buffer; }
+                else output += c;
+            }
+        }
+        status = L"单双引号、反斜杠和换行都已转义";
+        break;
+    case kEscRegex:
+        for (const wchar_t c : text) { if (wcschr(L"\\^$.|?*+()[]{}/-", c) && c) output += L'\\'; output += c; }
+        status = L"可作为正则中的普通文字匹配";
+        break;
+    case kEscSql:
+        for (const wchar_t c : text) { output += c; if (c == L'\'') output += L'\''; }
+        status = L"单引号已加倍，可放进 SQL 的 '...' 中（仍建议使用参数化查询）";
+        break;
+    case kEscShell:
+        output = L"'";
+        for (const wchar_t c : text) output += c == L'\'' ? std::wstring(L"'\\''") : std::wstring(1, c);
+        output += L"'";
+        status = L"适用于 bash / sh";
+        break;
+    case kEscXml:
+        for (const wchar_t c : text) {
+            switch (c) {
+            case L'&': output += L"&amp;"; break;
+            case L'<': output += L"&lt;"; break;
+            case L'>': output += L"&gt;"; break;
+            case L'"': output += L"&quot;"; break;
+            case L'\'': output += L"&apos;"; break;
+            default: output += c;
+            }
+        }
+        status = L"& < > \" ' 已转义";
+        break;
+    default:
+        break;
+    }
+}
+
+// ---- Passwords ---------------------------------------------------------------------------
+
+enum PasswordAction { kPwdStrong, kPwdAlnum, kPwdDigits, kPwdLowerDigits, kPwdHex, kPwdNoConfusing, kPasswordActionCount };
+const wchar_t* const kPasswordActionNames[kPasswordActionCount] = {
+    L"大小写字母 + 数字 + 符号", L"大小写字母 + 数字", L"仅数字", L"小写字母 + 数字", L"十六进制", L"去掉易混淆字符（0O1lI）"};
+
+uint32_t SecureRandom(uint32_t bound) {
+    // Rejection sampling: uniform in [0, bound).
+    const uint32_t limit = 0xFFFFFFFFu - 0xFFFFFFFFu % bound;
+    for (;;) {
+        uint32_t value = 0;
+        BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&value), sizeof(value), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+        if (value < limit) return value % bound;
+    }
+}
+
+void RunPasswordTool(const std::wstring& input, int action, std::wstring& output, std::wstring& status) {
+    std::wistringstream stream(input);
+    int length = 16, count = 5;
+    stream >> length >> count;
+    if (ToolTrim(input).empty()) { length = 16; count = 5; }
+    length = std::clamp(length, 4, 256);
+    count = std::clamp(count, 1, 500);
+    const std::wstring lower = L"abcdefghijklmnopqrstuvwxyz", upper = L"ABCDEFGHIJKLMNOPQRSTUVWXYZ", digits = L"0123456789", symbols = L"!@#$%^&*-_=+?";
+    std::vector<std::wstring> groups;
+    switch (action) {
+    case kPwdStrong: groups = {lower, upper, digits, symbols}; break;
+    case kPwdAlnum: groups = {lower, upper, digits}; break;
+    case kPwdDigits: groups = {digits}; break;
+    case kPwdLowerDigits: groups = {lower, digits}; break;
+    case kPwdHex: groups = {L"0123456789abcdef"}; break;
+    default: groups = {L"abcdefghijkmnpqrstuvwxyz", L"ABCDEFGHJKLMNPQRSTUVWXYZ", L"23456789"}; break;
+    }
+    std::wstring all;
+    for (const std::wstring& group : groups) all += group;
+    for (int n = 0; n < count; ++n) {
+        std::wstring password;
+        // One character from each group first (so every kind appears), then any, then shuffled.
+        for (const std::wstring& group : groups) if (static_cast<int>(password.size()) < length) password += group[SecureRandom(static_cast<uint32_t>(group.size()))];
+        while (static_cast<int>(password.size()) < length) password += all[SecureRandom(static_cast<uint32_t>(all.size()))];
+        for (size_t i = password.size(); i > 1; --i) std::swap(password[i - 1], password[SecureRandom(static_cast<uint32_t>(i))]);
+        output += (n ? L"\r\n" : L"") + password;
+    }
+    const double bits = length * std::log2(static_cast<double>(all.size()));
+    wchar_t text[160]{};
+    swprintf_s(text, L"%d 个，每个 %d 位，约 %.0f 位熵（%s）。输入“长度 数量”可调整，如 20 10", count, length, bits,
+        bits >= 80 ? L"很强" : bits >= 60 ? L"较强" : bits >= 40 ? L"一般" : L"偏弱");
+    status = text;
+}
+
+// ---- Chinese amounts ---------------------------------------------------------------------
+
+std::wstring ChineseSection(int value, const wchar_t* digits, const wchar_t* const* units) {
+    std::wstring out;
+    bool zero = false;
+    for (int position = 3; position >= 0; --position) {
+        const int divisor = position == 3 ? 1000 : position == 2 ? 100 : position == 1 ? 10 : 1;
+        const int digit = value / divisor % 10;
+        if (digit == 0) { zero = !out.empty(); continue; }
+        if (zero) { out += digits[0]; zero = false; }
+        out += digits[digit];
+        out += units[position];
+    }
+    return out;
+}
+
+// 1234567 -> 壹佰贰拾叁万肆仟伍佰陆拾柒 (upper) / 一百二十三万四千五百六十七
+std::wstring ChineseInteger(uint64_t value, bool upper) {
+    const wchar_t* digits = upper ? L"零壹贰叁肆伍陆柒捌玖" : L"零一二三四五六七八九";
+    const wchar_t* const units[] = {L"", upper ? L"拾" : L"十", upper ? L"佰" : L"百", upper ? L"仟" : L"千"};
+    static const wchar_t* const sections[] = {L"", L"万", L"亿", L"万亿"};
+    if (value == 0) return std::wstring(1, digits[0]);
+    std::vector<int> parts;
+    for (uint64_t v = value; v; v /= 10000) parts.push_back(static_cast<int>(v % 10000));
+    std::wstring out;
+    bool needZero = false;
+    for (size_t i = parts.size(); i-- > 0;) {
+        const int part = parts[i];
+        if (part == 0) { needZero = !out.empty(); continue; }
+        if (!out.empty() && (needZero || part < 1000)) out += digits[0];
+        out += ChineseSection(part, digits, units) + sections[i];
+        needZero = false;
+    }
+    if (!upper && out.rfind(L"一十", 0) == 0) out.erase(0, 1);  // 一十二 -> 十二
+    return out;
+}
+
+void RunAmountTool(const std::wstring& input, std::wstring& output, std::wstring& status) {
+    std::wstring text = ToolTrim(input);
+    text.erase(std::remove_if(text.begin(), text.end(), [](wchar_t c) { return c == L',' || c == L'，' || c == L' ' || c == L'¥' || c == L'￥' || c == L'元'; }), text.end());
+    if (text.empty()) { status = L"输入金额，如 1234.56（最多到万亿，两位小数）"; return; }
+    const bool negative = text[0] == L'-';
+    if (negative) text.erase(0, 1);
+    const size_t dot = text.find(L'.');
+    const std::wstring integerText = text.substr(0, dot), fractionText = dot == std::wstring::npos ? L"" : text.substr(dot + 1);
+    if ((integerText.empty() && fractionText.empty()) || !std::all_of(integerText.begin(), integerText.end(), iswdigit) ||
+        !std::all_of(fractionText.begin(), fractionText.end(), iswdigit)) {
+        status = L"不是有效的数字";
+        return;
+    }
+    if (integerText.size() > 16) { status = L"金额太大（最多 16 位整数）"; return; }
+    const uint64_t integer = integerText.empty() ? 0 : _wcstoui64(integerText.c_str(), nullptr, 10);
+    const int jiao = fractionText.size() > 0 ? fractionText[0] - L'0' : 0, fen = fractionText.size() > 1 ? fractionText[1] - L'0' : 0;
+    const wchar_t* digits = L"零壹贰叁肆伍陆柒捌玖";
+    std::wstring amount = negative ? L"负" : L"";
+    if (integer > 0) amount += ChineseInteger(integer, true) + L"元";
+    if (jiao == 0 && fen == 0) {
+        amount += integer > 0 ? L"整" : L"零元整";
+    } else {
+        if (jiao > 0) amount += std::wstring(1, digits[jiao]) + L"角";
+        else if (integer > 0) amount += L"零";
+        if (fen > 0) amount += std::wstring(1, digits[fen]) + L"分";
+        else amount += L"整";
+    }
+    std::wstring reading = (negative ? L"负" : L"") + ChineseInteger(integer, false);
+    if (!fractionText.empty() && std::any_of(fractionText.begin(), fractionText.end(), [](wchar_t c) { return c != L'0'; })) {
+        reading += L"点";
+        for (const wchar_t c : fractionText) reading += L"零一二三四五六七八九"[c - L'0'];
+    }
+    output = PadLabel(L"金额大写", 12) + amount + L"\r\n" + PadLabel(L"中文读法", 12) + reading + L"\r\n" + PadLabel(L"大写数字", 12) + (negative ? L"负" : L"") + ChineseInteger(integer, true);
+    status = fractionText.size() > 2 ? L"金额只取到分，多余的小数位已忽略" : L"按人民币金额规范书写";
+}
+
+// ---- Files as Data URIs ------------------------------------------------------------------
+
+enum DataUriAction { kUriData, kUriBase64, kUriCss, kUriImg, kDataUriActionCount };
+const wchar_t* const kDataUriActionNames[kDataUriActionCount] = {L"Data URI", L"仅 Base64", L"CSS background", L"<img> 标签"};
+
+std::wstring MimeTypeFor(const std::string& bytes, const std::wstring& path) {
+    const auto starts = [&](const char* magic, size_t size) { return bytes.size() >= size && std::memcmp(bytes.data(), magic, size) == 0; };
+    if (starts("\x89PNG", 4)) return L"image/png";
+    if (starts("\xFF\xD8\xFF", 3)) return L"image/jpeg";
+    if (starts("GIF8", 4)) return L"image/gif";
+    if (starts("RIFF", 4) && bytes.size() > 12 && std::memcmp(bytes.data() + 8, "WEBP", 4) == 0) return L"image/webp";
+    if (starts("BM", 2)) return L"image/bmp";
+    if (starts("\0\0\1\0", 4)) return L"image/x-icon";
+    if (starts("%PDF", 4)) return L"application/pdf";
+    const std::wstring extension = ToolLower(fs::path(path).extension().wstring());
+    static const std::unordered_map<std::wstring, std::wstring> types = {{L".svg", L"image/svg+xml"}, {L".avif", L"image/avif"},
+        {L".woff", L"font/woff"}, {L".woff2", L"font/woff2"}, {L".ttf", L"font/ttf"}, {L".otf", L"font/otf"}, {L".css", L"text/css"},
+        {L".js", L"text/javascript"}, {L".json", L"application/json"}, {L".txt", L"text/plain"}, {L".html", L"text/html"},
+        {L".mp3", L"audio/mpeg"}, {L".wav", L"audio/wav"}, {L".mp4", L"video/mp4"}};
+    const auto it = types.find(extension);
+    return it == types.end() ? L"application/octet-stream" : it->second;
+}
+
+void RunDataUriTool(const std::wstring& input, int action, std::wstring& output, std::wstring& status) {
+    std::wstring path = ToolTrim(input);
+    if (path.size() >= 2 && path.front() == L'"' && path.back() == L'"') path = path.substr(1, path.size() - 2);
+    if (path.empty()) { status = L"点“选择文件”，或在上面输入文件路径"; return; }
+    std::error_code error;
+    const uintmax_t size = fs::file_size(path, error);
+    if (error) { status = L"找不到文件：" + path; return; }
+    if (size > (10u << 20)) { status = L"文件超过 10 MB，不适合做成 Data URI"; return; }
+    std::string bytes;
+    {
+        std::ifstream file{fs::path(path), std::ios::binary};
+        bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
+    const std::wstring mime = MimeTypeFor(bytes, path);
+    const std::wstring base64 = BytesToBase64(bytes);
+    const std::wstring uri = L"data:" + mime + L";base64," + base64;
+    switch (action) {
+    case kUriBase64: output = base64; break;
+    case kUriCss: output = L"background-image: url(\"" + uri + L"\");"; break;
+    case kUriImg: output = L"<img src=\"" + uri + L"\" alt=\"" + fs::path(path).filename().wstring() + L"\">"; break;
+    default: output = uri; break;
+    }
+    status = mime + L"，原文件 " + std::to_wstring(bytes.size()) + L" 字节，编码后 " + std::to_wstring(base64.size()) + L" 个字符（约增大 33%）";
+}
+
+// ---- Common regular expressions (for the regex test tool) --------------------------------
+
+struct CommonRegex { const wchar_t* name; const wchar_t* pattern; };
+const CommonRegex kCommonRegexes[] = {
+    {L"手机号（中国大陆）", LR"(\b1[3-9]\d{9}\b)"},
+    {L"邮箱", LR"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})"},
+    {L"身份证号（18 位）", LR"(\b[1-9]\d{5}(18|19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b)"},
+    {L"网址 URL", LR"(https?://[^\s"'<>]+)"},
+    {L"IPv4 地址", LR"(\b((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b)"},
+    {L"日期 YYYY-MM-DD", LR"(\b\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b)"},
+    {L"时间 HH:MM(:SS)", LR"(\b([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?\b)"},
+    {L"中文字符", LR"([\u4e00-\u9fa5]+)"},
+    {L"邮政编码", LR"(\b[1-9]\d{5}\b)"},
+    {L"QQ 号", LR"(\b[1-9]\d{4,10}\b)"},
+    {L"车牌号", LR"([京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-HJ-NP-Z0-9]{4,5}[A-HJ-NP-Z0-9挂学警港澳])"},
+    {L"十六进制颜色", LR"(#(?:[0-9a-fA-F]{3}){1,2}\b)"},
+    {L"整数", LR"(-?\b\d+\b)"},
+    {L"小数", LR"(-?\b\d+\.\d+\b)"},
+    {L"空白行", LR"(^\s*$)"},
+    {L"HTML 标签", LR"(<[^>]+>)"},
+    {L"行首行尾空白", LR"(^[ \t]+|[ \t]+$)"},
+    {L"用户名（字母开头 4-16 位）", LR"(\b[A-Za-z][A-Za-z0-9_]{3,15}\b)"},
+};
+constexpr int kCommonRegexCount = static_cast<int>(sizeof(kCommonRegexes) / sizeof(kCommonRegexes[0]));

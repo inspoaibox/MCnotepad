@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MCnotepad VERSION 0.3.2 LANGUAGES C CXX RC)
+project(MCnotepad VERSION 0.3.3 LANGUAGES C CXX RC)
 
 include(CTest)
 
@@ -93,7 +93,7 @@ target_sources(MCnotepad PRIVATE ${MCNOTEPAD_PARTS})
 set_source_files_properties(${MCNOTEPAD_PARTS} PROPERTIES HEADER_FILE_ONLY TRUE)
 
 target_compile_definitions(MCnotepad PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(MCnotepad PRIVATE comctl32 comdlg32 shlwapi advapi32 dwmapi uxtheme crypt32 cpp-pinyin::cpp-pinyin OpenCC::OpenCC faker-cxx duktape scintilla)
+target_link_libraries(MCnotepad PRIVATE comctl32 comdlg32 shlwapi advapi32 dwmapi uxtheme crypt32 bcrypt cpp-pinyin::cpp-pinyin OpenCC::OpenCC faker-cxx duktape scintilla)
 
 target_include_directories(MCnotepad PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/resources
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2/include)

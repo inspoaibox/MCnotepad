@@ -279,7 +279,7 @@ bool SaveSessionFile() {
            << g_app.lineEndingIndex << '\t'
            << (g_app.showWhitespace ? 1 : 0) << '\t'
            << (g_app.showIndentGuides ? 1 : 0) << "\n";
-    output << "TOOLBOX\t" << (g_app.toolboxVisible ? 1 : 0) << '\t' << g_app.toolboxWidth << '\t' << g_app.toolboxMask << '\t' << g_app.toolboxTool << "\t2\n";
+    output << "TOOLBOX\t" << (g_app.toolboxVisible ? 1 : 0) << '\t' << g_app.toolboxWidth << '\t' << g_app.toolboxMask << '\t' << g_app.toolboxTool << "\t3\n";
     if (!g_app.recentSymbols.empty()) output << "RECENT_SYMBOLS\t" << HexEncode(WideToUtf8(g_app.recentSymbols)) << "\n";
     output << "PREFERENCES\t" << (g_app.launchAtStartup ? 1 : 0) << '\t'
            << static_cast<int>(g_app.closeBehavior) << '\t'
@@ -2046,15 +2046,16 @@ void LoadPersistedSession() {
             ParseInt(parts[4], tool);
             g_app.toolboxVisible = visible != 0;
             g_app.toolboxWidth = std::clamp(width, 260, 900);
-            g_app.toolboxMask = static_cast<unsigned>(mask) & 0x7FFFF;
+            g_app.toolboxMask = static_cast<unsigned>(mask) & 0x7FFFFFF;
             // Tools added since the session was written are shown: the symbol
             // tool (version 1) and the eight of version 2.
             int version = 0;
             if (parts.size() >= 6) ParseInt(parts[5], version);
             if (version < 1) g_app.toolboxMask |= 1u << 10;
             if (version < 2) g_app.toolboxMask |= 0xFFu << 11;
-            if (!g_app.toolboxMask) g_app.toolboxMask = 0x7FFFF;
-            g_app.toolboxTool = std::clamp(tool, 0, 18);
+            if (version < 3) g_app.toolboxMask |= 0xFFu << 19;
+            if (!g_app.toolboxMask) g_app.toolboxMask = 0x7FFFFFF;
+            g_app.toolboxTool = std::clamp(tool, 0, 26);
         } else if (parts[0] == "RECENT_SYMBOLS" && parts.size() >= 2) {
             g_app.recentSymbols = Utf8ToWide(HexDecode(parts[1])).substr(0, 40);
         } else if (parts[0] == "PREVIEW" && parts.size() >= 3) {

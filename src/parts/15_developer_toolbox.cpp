@@ -4,19 +4,21 @@
 
 enum ToolboxTool : int {
     kToolJson = 0, kToolBase64, kToolUrl, kToolJwt, kToolTimestamp, kToolHash, kToolRegex, kToolUnicode, kToolHtml, kToolUuid, kToolSymbols,
-    kToolCase, kToolRadix, kToolColor, kToolSql, kToolXml, kToolConvert, kToolCodeGen, kToolStats, kToolCount
+    kToolCase, kToolRadix, kToolColor, kToolSql, kToolXml, kToolConvert, kToolCodeGen, kToolStats,
+    kToolCrypto, kToolHmac, kToolBaseN, kToolCron, kToolEscape, kToolPassword, kToolAmount, kToolDataUri, kToolCount
 };
 
 const wchar_t* const kToolboxNames[kToolCount] = {
     L"JSON", L"Base64", L"URL", L"JWT 解码", L"时间戳", L"哈希 (MD5/SHA)", L"正则测试", L"Unicode 转义", L"HTML 实体", L"UUID 生成", L"特殊符号",
-    L"命名风格转换", L"进制转换", L"颜色转换", L"SQL 格式化", L"XML / HTML 格式化", L"格式互转 (JSON/YAML/CSV…)", L"JSON 生成类型代码", L"文本统计"};
+    L"命名风格转换", L"进制转换", L"颜色转换", L"SQL 格式化", L"XML / HTML 格式化", L"格式互转 (JSON/YAML/CSV…)", L"JSON 生成类型代码", L"文本统计",
+    L"AES / DES 加解密", L"HMAC 签名", L"Base32 / Base58", L"Cron 表达式", L"字符串转义", L"随机密码", L"金额大写", L"文件转 Base64 (Data URI)"};
 
 // Dropdown order: formatting, conversion, encoding, hashing, generating, text.
 const int kToolboxOrder[kToolCount] = {
     kToolJson, kToolSql, kToolXml,
-    kToolConvert, kToolCodeGen, kToolCase, kToolRadix, kToolColor, kToolTimestamp,
-    kToolBase64, kToolUrl, kToolUnicode, kToolHtml, kToolJwt,
-    kToolHash, kToolUuid,
+    kToolConvert, kToolCodeGen, kToolCase, kToolRadix, kToolColor, kToolTimestamp, kToolCron, kToolAmount,
+    kToolBase64, kToolBaseN, kToolUrl, kToolUnicode, kToolHtml, kToolEscape, kToolDataUri, kToolJwt,
+    kToolHash, kToolHmac, kToolCrypto, kToolUuid, kToolPassword,
     kToolStats, kToolRegex, kToolSymbols};
 
 // Special symbols, by category (each character is one symbol; spaces only separate).
@@ -53,6 +55,17 @@ std::vector<std::wstring> ToolboxActions(int tool) {
     case kToolXml: return {L"格式化", L"压缩"};
     case kToolConvert: return std::vector<std::wstring>(kConvertActionNames, kConvertActionNames + kConvActionCount);
     case kToolCodeGen: return std::vector<std::wstring>(kCodeLanguageNames, kCodeLanguageNames + kCodeLanguageCount);
+    case kToolCrypto: return std::vector<std::wstring>(kCryptoActionNames, kCryptoActionNames + kCryptoActionCount);
+    case kToolHmac: return std::vector<std::wstring>(kHmacActionNames, kHmacActionNames + kHmacActionCount);
+    case kToolBaseN: return std::vector<std::wstring>(kBaseNActionNames, kBaseNActionNames + kBaseNActionCount);
+    case kToolEscape: return std::vector<std::wstring>(kEscapeActionNames, kEscapeActionNames + kEscapeActionCount);
+    case kToolPassword: return std::vector<std::wstring>(kPasswordActionNames, kPasswordActionNames + kPasswordActionCount);
+    case kToolDataUri: return std::vector<std::wstring>(kDataUriActionNames, kDataUriActionNames + kDataUriActionCount);
+    case kToolRegex: {
+        std::vector<std::wstring> names{L"常用正则…"};
+        for (const CommonRegex& regex : kCommonRegexes) names.emplace_back(regex.name);
+        return names;
+    }
     case kToolSymbols: {
         std::vector<std::wstring> names{L"最近使用"};
         for (const SymbolCategory& category : kSymbolCategories) names.emplace_back(category.name);
@@ -614,6 +627,11 @@ void RunToolbox() {
         const std::string bytes = WideToUtf8(input);
         output = L"MD5：\r\n" + HashHex(bytes, CALG_MD5) + L"\r\n\r\nSHA-1：\r\n" + HashHex(bytes, CALG_SHA1) + L"\r\n\r\nSHA-256：\r\n" +
             HashHex(bytes, CALG_SHA_256) + L"\r\n\r\nSHA-512：\r\n" + HashHex(bytes, CALG_SHA_512);
+        {
+            wchar_t crc[32]{};
+            swprintf_s(crc, L"%08x", Crc32(bytes));
+            output += L"\r\n\r\nCRC32：\r\n" + std::wstring(crc);
+        }
         status = L"按 UTF-8 计算，" + std::to_wstring(bytes.size()) + L" 字节";
         break;
     }
@@ -644,6 +662,14 @@ void RunToolbox() {
     case kToolConvert: RunConvertTool(input, action, output, status); break;
     case kToolCodeGen: RunCodeGenTool(input, action, output, status); break;
     case kToolStats: RunTextStatsTool(input, output, status); break;
+    case kToolCrypto: RunCryptoTool(input, action, GetWindowTextValue(g_toolbox.pattern), GetWindowTextValue(g_toolbox.replace), output, status); break;
+    case kToolHmac: RunHmacTool(input, action, GetWindowTextValue(g_toolbox.pattern), output, status); break;
+    case kToolBaseN: RunBaseNTool(input, action, output, status); break;
+    case kToolCron: RunCronTool(input, output, status); break;
+    case kToolEscape: RunEscapeTool(input, action, output, status); break;
+    case kToolPassword: RunPasswordTool(input, action, output, status); break;
+    case kToolAmount: RunAmountTool(input, output, status); break;
+    case kToolDataUri: RunDataUriTool(input, action, output, status); break;
     case kToolSymbols:
         UpdateSymbolScroll(g_toolbox.symbols);
         InvalidateRect(g_toolbox.symbols, nullptr, FALSE);
@@ -913,7 +939,17 @@ void FillToolboxActions() {
     SendMessageW(g_toolbox.action, CB_SETCURSEL, 0, 0);
     ShowWindow(g_toolbox.action, actions.empty() ? SW_HIDE : SW_SHOW);
     const bool regex = tool == kToolRegex;
-    for (const int id : {kTbPattern, kTbReplace, kTbIgnoreCase, kTbPatternLabel, kTbReplaceLabel}) ShowWindow(GetDlgItem(g_toolbox.panel, id), regex ? SW_SHOW : SW_HIDE);
+    const bool keyed = tool == kToolCrypto || tool == kToolHmac;
+    for (const int id : {kTbPattern, kTbPatternLabel}) ShowWindow(GetDlgItem(g_toolbox.panel, id), regex || keyed ? SW_SHOW : SW_HIDE);
+    for (const int id : {kTbReplace, kTbReplaceLabel}) ShowWindow(GetDlgItem(g_toolbox.panel, id), regex || tool == kToolCrypto ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_toolbox.ignoreCase, regex ? SW_SHOW : SW_HIDE);
+    SetWindowTextW(GetDlgItem(g_toolbox.panel, kTbPatternLabel), regex ? L"正则" : L"密钥");
+    SetWindowTextW(GetDlgItem(g_toolbox.panel, kTbReplaceLabel), regex ? L"替换为" : L"IV");
+    SendMessageW(g_toolbox.pattern, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(regex ? L"例如 (\\d+)-(\\w+)"
+        : tool == kToolCrypto ? L"16/24/32 个字符，或 hex:00112233…" : L"密钥文本，或 hex:…"));
+    SendMessageW(g_toolbox.replace, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(regex ? L"可选，支持 $1 $2"
+        : L"留空为 ECB；CBC 填 16 字节（DES 为 8 字节）"));
+    SetWindowTextW(GetDlgItem(g_toolbox.panel, kTbTake), tool == kToolDataUri ? L"选择文件" : L"取选中");
     const bool symbols = tool == kToolSymbols;
     for (const int id : {kTbInputLabel, kTbFollow, kTbTake, kTbInput, kTbOutputLabel, kTbOutput, kTbCopy, kTbApply}) {
         ShowWindow(GetDlgItem(g_toolbox.panel, id), symbols ? SW_HIDE : SW_SHOW);
@@ -934,7 +970,13 @@ void FillToolboxActions() {
         : tool == kToolXml ? L"<root><item>...</item></root> 或 HTML"
         : tool == kToolConvert ? L"按上方选择的方向粘贴内容"
         : tool == kToolCodeGen ? L"粘贴接口返回的 JSON 示例"
-        : tool == kToolStats ? L"输入或选中要统计的文字" : L"";
+        : tool == kToolStats ? L"输入或选中要统计的文字"
+        : tool == kToolCrypto ? L"加密：输入明文；解密：输入 Base64 或十六进制密文"
+        : tool == kToolHmac ? L"要签名的消息"
+        : tool == kToolCron ? L"0 9 * * 1-5、*/15 * * * *、0 0 2 L * ?"
+        : tool == kToolPassword ? L"长度 数量，如 16 5（留空为 16 位 5 个）"
+        : tool == kToolAmount ? L"1234.56"
+        : tool == kToolDataUri ? L"文件路径，或点“选择文件”" : L"";
     SendMessageW(g_toolbox.input, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(cue));
     g_app.toolboxTool = tool;
 }
@@ -969,15 +1011,20 @@ void LayoutToolbox() {
     MoveWindow(g_toolbox.tool, left, y, toolWidth, Scale(300), TRUE);
     MoveWindow(g_toolbox.action, left + toolWidth + Scale(6), y, width - toolWidth - Scale(6), Scale(300), TRUE);
     y += rowH + Scale(8);
-    if (ToolboxCurrentTool() == kToolRegex) {
+    const int current = ToolboxCurrentTool();
+    if (current == kToolRegex || current == kToolCrypto || current == kToolHmac) {
         MoveWindow(GetDlgItem(panel, kTbPatternLabel), left, y + Scale(4), Scale(44), Scale(20), TRUE);
         MoveWindow(g_toolbox.pattern, left + Scale(48), y, width - Scale(48), rowH, TRUE);
         y += rowH + Scale(6);
-        MoveWindow(GetDlgItem(panel, kTbReplaceLabel), left, y + Scale(4), Scale(44), Scale(20), TRUE);
-        MoveWindow(g_toolbox.replace, left + Scale(48), y, width - Scale(48), rowH, TRUE);
-        y += rowH + Scale(6);
-        MoveWindow(g_toolbox.ignoreCase, left, y, width, Scale(22), TRUE);
-        y += Scale(28);
+        if (current != kToolHmac) {
+            MoveWindow(GetDlgItem(panel, kTbReplaceLabel), left, y + Scale(4), Scale(44), Scale(20), TRUE);
+            MoveWindow(g_toolbox.replace, left + Scale(48), y, width - Scale(48), rowH, TRUE);
+            y += rowH + Scale(6);
+        }
+        if (current == kToolRegex) {
+            MoveWindow(g_toolbox.ignoreCase, left, y, width, Scale(22), TRUE);
+            y += Scale(28);
+        }
     }
     if (ToolboxCurrentTool() == kToolSymbols) {
         const int statusY = static_cast<int>(client.bottom) - Scale(10) - Scale(20);
@@ -1126,7 +1173,8 @@ LRESULT CALLBACK ToolboxProc(HWND panel, UINT message, WPARAM wParam, LPARAM lPa
             return reinterpret_cast<LRESULT>(ToolboxEditBrush());
         }
         const std::wstring status = control == g_toolbox.status ? GetWindowTextValue(control) : L"";
-        SetTextColor(dc, control == g_toolbox.status ? (status.rfind(L"✗", 0) == 0 || status.find(L"错误") != std::wstring::npos || status.find(L"无") == 0 || status.find(L"不是") == 0
+        SetTextColor(dc, control == g_toolbox.status ? (status.rfind(L"✗", 0) == 0 || status.find(L"错误") != std::wstring::npos || status.find(L"无") == 0 || status.find(L"不是") == 0 ||
+            status.find(L"失败") != std::wstring::npos || status.find(L"不对") != std::wstring::npos || status.find(L"有误") != std::wstring::npos
             ? (g_app.darkTheme ? RGB(244, 112, 103) : RGB(190, 30, 30)) : CurrentPalette().statusText) : CurrentPalette().toolbarText);
         SetBkColor(dc, CurrentPalette().toolbarBackground);
         return reinterpret_cast<LRESULT>(g_app.toolbarBrush);
@@ -1195,6 +1243,11 @@ LRESULT CALLBACK ToolboxProc(HWND panel, UINT message, WPARAM wParam, LPARAM lPa
         case kTbAction:
             if (code == CBN_SELCHANGE) {
                 g_toolbox.symbolScroll = 0;
+                // Regex test: the dropdown is a library of common patterns.
+                const LRESULT index = SendMessageW(g_toolbox.action, CB_GETCURSEL, 0, 0);
+                if (ToolboxCurrentTool() == kToolRegex && index > 0 && index <= kCommonRegexCount) {
+                    SetWindowTextW(g_toolbox.pattern, kCommonRegexes[index - 1].pattern);
+                }
                 RunToolbox();
             }
             return 0;
@@ -1205,7 +1258,26 @@ LRESULT CALLBACK ToolboxProc(HWND panel, UINT message, WPARAM wParam, LPARAM lPa
         case kTbFollow:
             if (SendMessageW(g_toolbox.follow, BM_GETCHECK, 0, 0) == BST_CHECKED) ToolboxTakeSelection(false);
             return 0;
-        case kTbTake: ToolboxTakeSelection(true); return 0;
+        case kTbTake:
+            if (ToolboxCurrentTool() == kToolDataUri) {
+                wchar_t file[MAX_PATH]{};
+                OPENFILENAMEW dialog{};
+                dialog.lStructSize = sizeof(dialog);
+                dialog.hwndOwner = g_app.window;
+                dialog.lpstrFilter = L"图片\0*.png;*.jpg;*.jpeg;*.gif;*.webp;*.svg;*.ico;*.bmp;*.avif\0所有文件\0*.*\0";
+                dialog.lpstrFile = file;
+                dialog.nMaxFile = MAX_PATH;
+                dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+                if (GetOpenFileNameW(&dialog)) {
+                    g_toolbox.settingInput = true;
+                    SetWindowTextW(g_toolbox.input, file);
+                    g_toolbox.settingInput = false;
+                    RunToolbox();
+                }
+                return 0;
+            }
+            ToolboxTakeSelection(true);
+            return 0;
         case kTbCopy: {
             const std::wstring output = GetWindowTextValue(g_toolbox.output);
             if (!output.empty()) { CopyTextToClipboard(output); SetWindowTextW(g_toolbox.status, L"已复制到剪贴板"); }
