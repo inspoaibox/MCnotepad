@@ -556,6 +556,7 @@ struct PrefixSuffixDialogState {
     HWND prefix = nullptr, suffix = nullptr, replacement = nullptr, fixedLength = nullptr;
     HWND regex = nullptr, matchCase = nullptr, skipBlank = nullptr, skipExisting = nullptr, trimWhitespace = nullptr;
     HWND summary = nullptr, addHistory = nullptr, deleteHistory = nullptr;
+    HWND preview = nullptr;  // the result for the current tab
     bool done = false;
     bool accepted = false;
     bool populating = false;
@@ -661,6 +662,11 @@ void PrefixSuffixRefreshPreview(HWND window, PrefixSuffixDialogState& state) {
           L"    跳过：" + std::to_wstring(result.skippedLines)
         : error;
     SetWindowTextW(state.summary, summary.c_str());
+    if (state.preview) {
+        std::vector<std::wstring> lines = SplitLines(error.empty() ? result.text : std::wstring());
+        if (lines.size() > 500) { lines.resize(500); lines.push_back(L"……（只显示前 500 行）"); }
+        SetWindowTextW(state.preview, JoinLines(lines, L"\r\n").c_str());
+    }
     const bool replacement = state.rule.operation == PrefixSuffixOperation::Replace;
     const bool fixed = state.rule.operation == PrefixSuffixOperation::FixedDelete;
     EnableWindow(state.replacement, replacement);
@@ -731,40 +737,46 @@ LRESULT CALLBACK PrefixSuffixDialogProc(HWND window, UINT message, WPARAM wParam
         for (const wchar_t* item : {L"前缀（行首）", L"后缀（行尾）", L"前缀和后缀"}) SendMessageW(state->target, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
         label(L"处理范围", 388, 14); state->scope = combo(kPsScope, 388, 36, 230);
         for (const wchar_t* item : {L"当前选中文本（按整行）", L"当前文档", L"所有已打开文档"}) SendMessageW(state->scope, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
-        label(L"前缀内容", 16, 140); state->prefix = edit(kPsPrefix, 16, 162, 290);
-        label(L"后缀内容", 326, 140); state->suffix = edit(kPsSuffix, 326, 162, 292);
-        label(L"替换内容（替换模式）", 16, 202); state->replacement = edit(kPsReplacement, 16, 224, 290);
-        label(L"定长删除数量", 326, 202); state->fixedLength = edit(kPsFixedLength, 326, 224, 120);
+        label(L"前缀内容", 16, 84); state->prefix = edit(kPsPrefix, 16, 106, 290);
+        label(L"后缀内容", 326, 84); state->suffix = edit(kPsSuffix, 326, 106, 292);
+        label(L"替换内容（替换模式）", 16, 146); state->replacement = edit(kPsReplacement, 16, 168, 290);
+        label(L"定长删除数量", 326, 146); state->fixedLength = edit(kPsFixedLength, 326, 168, 120);
         const auto check = [&](int id, const wchar_t* text, int x, int y, bool checked) {
             HWND control = CreateWindowExW(0, L"BUTTON", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
                 Scale(x), Scale(y), Scale(280), Scale(24), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_app.instance, nullptr);
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.uiFont), TRUE); SendMessageW(control, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0); ThemeCheckbox(control); return control;
         };
-        state->regex = check(kPsRegex, L"使用正则表达式匹配", 16, 266, false);
-        state->matchCase = check(kPsMatchCase, L"区分大小写", 206, 266, false);
-        state->skipBlank = check(kPsSkipBlank, L"跳过空白行", 326, 266, true);
-        state->skipExisting = check(kPsSkipExisting, L"跳过已有相同前缀/后缀", 16, 294, true);
-        state->trimWhitespace = check(kPsTrimWhitespace, L"忽略行首、行尾空白进行匹配", 326, 294, true);
-        label(L"执行前统计", 16, 334, 300); state->summary = CreateWindowExW(0, L"STATIC", nullptr, WS_CHILD | WS_VISIBLE,
-            Scale(16), Scale(358), Scale(600), Scale(24), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPsSummary)), g_app.instance, nullptr);
+        state->regex = check(kPsRegex, L"使用正则表达式匹配", 16, 210, false);
+        state->matchCase = check(kPsMatchCase, L"区分大小写", 206, 210, false);
+        state->skipBlank = check(kPsSkipBlank, L"跳过空白行", 326, 210, true);
+        state->skipExisting = check(kPsSkipExisting, L"跳过已有相同前缀/后缀", 16, 238, true);
+        state->trimWhitespace = check(kPsTrimWhitespace, L"忽略行首、行尾空白进行匹配", 326, 238, true);
+        label(L"执行前统计", 16, 276, 300); state->summary = CreateWindowExW(0, L"STATIC", nullptr, WS_CHILD | WS_VISIBLE,
+            Scale(16), Scale(298), Scale(600), Scale(24), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPsSummary)), g_app.instance, nullptr);
         SendMessageW(state->summary, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.uiFont), TRUE);
+        label(L"处理结果预览（当前标签）", 16, 334, 300);
+        state->preview = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", nullptr,
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOHSCROLL | ES_AUTOVSCROLL,
+            Scale(16), Scale(356), Scale(742), Scale(254), window, nullptr, g_app.instance, nullptr);
+        SendMessageW(state->preview, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.editorFont), TRUE);
+        SetWindowTheme(state->preview, g_app.darkTheme ? L"DarkMode_CFD" : L"Explorer", nullptr);
         HWND ok = CreateWindowExW(0, L"BUTTON", L"执行处理", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-            Scale(566), Scale(400), Scale(92), Scale(30), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), g_app.instance, nullptr);
+            Scale(566), Scale(624), Scale(92), Scale(30), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), g_app.instance, nullptr);
         HWND cancel = CreateWindowExW(0, L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-            Scale(666), Scale(400), Scale(92), Scale(30), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), g_app.instance, nullptr);
+            Scale(666), Scale(624), Scale(92), Scale(30), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), g_app.instance, nullptr);
         ThemePushButtons({ok, cancel}); SendMessageW(ok, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.uiFont), TRUE); SendMessageW(cancel, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.uiFont), TRUE);
         label(L"历史操作（最近100条）", 790, 14, 230);
         state->history = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-            Scale(790), Scale(36), Scale(320), Scale(354), window,
+            Scale(790), Scale(36), Scale(320), Scale(574), window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPsHistory)), g_app.instance, nullptr);
         SendMessageW(state->history, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.uiFont), TRUE);
         SetWindowTheme(state->history, g_app.darkTheme ? L"DarkMode_Explorer" : L"Explorer", nullptr);
         state->addHistory = CreateWindowExW(0, L"BUTTON", L"添加记录", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-            Scale(790), Scale(400), Scale(150), Scale(30), window,
+            Scale(790), Scale(624), Scale(150), Scale(30), window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPsAddHistory)), g_app.instance, nullptr);
         state->deleteHistory = CreateWindowExW(0, L"BUTTON", L"删除记录", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-            Scale(960), Scale(400), Scale(150), Scale(30), window,
+            Scale(960), Scale(624), Scale(150), Scale(30), window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPsDeleteHistory)), g_app.instance, nullptr);
         ThemePushButtons({state->addHistory, state->deleteHistory});
         SendMessageW(state->addHistory, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.uiFont), TRUE);
@@ -822,11 +834,10 @@ LRESULT CALLBACK PrefixSuffixDialogProc(HWND window, UINT message, WPARAM wParam
         const ThemePalette& palette = CurrentPalette();
         const HWND control = reinterpret_cast<HWND>(lParam);
         const bool panelText = control == state->summary;
+        const bool box = message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX || control == state->preview;
         SetTextColor(dc, panelText ? palette.statusText : palette.controlText);
-        SetBkColor(dc, (message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX)
-            ? palette.controlBackground : palette.windowBackground);
-        return reinterpret_cast<LRESULT>((message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX)
-            ? g_app.controlBrush : g_app.windowBrush);
+        SetBkColor(dc, box ? palette.controlBackground : palette.windowBackground);
+        return reinterpret_cast<LRESULT>(box ? g_app.controlBrush : g_app.windowBrush);
     }
     }
     return DefWindowProcW(window, message, wParam, lParam);
@@ -841,9 +852,16 @@ void OpenPrefixSuffixDialog() {
     PrefixSuffixDialogState state;
     RECT owner{}; GetWindowRect(g_app.window, &owner);
     LoadPrefixSuffixHistory();
-    RECT frame{0, 0, Scale(1140), Scale(450)}; AdjustWindowRectExForDpi(&frame, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME, g_app.dpi);
+    // Start from the last rule used (its scope follows the current selection).
+    if (!g_recentPrefixSuffixRules.empty()) {
+        state.rule = g_recentPrefixSuffixRules.front();
+        CHARRANGE selection{};
+        SendMessageW(ActiveDocument()->editor, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+        if (state.rule.scope == PrefixSuffixScope::Selection && selection.cpMin == selection.cpMax) state.rule.scope = PrefixSuffixScope::CurrentDocument;
+    }
+    RECT frame{0, 0, Scale(1140), Scale(670)}; AdjustWindowRectExForDpi(&frame, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME, g_app.dpi);
     const int width = frame.right - frame.left, height = frame.bottom - frame.top;
-    HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, L"MCnotepadPrefixSuffix", L"前缀与后缀批量处理",
+    HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, L"MCnotepadPrefixSuffix", L"批量处理：前缀与后缀",
         WS_POPUP | WS_CAPTION | WS_SYSMENU, owner.left + (owner.right - owner.left - width) / 2,
         owner.top + (owner.bottom - owner.top - height) / 2, width, height, g_app.window, nullptr, g_app.instance, &state);
     if (!dialog) return;
@@ -856,6 +874,463 @@ void OpenPrefixSuffixDialog() {
     if (message.message == WM_QUIT) PostQuitMessage(static_cast<int>(message.wParam));
     EnableWindow(g_app.window, TRUE); DestroyWindow(dialog); SetForegroundWindow(g_app.window);
     if (state.accepted) PrefixSuffixApply(state);
+    if (TabDocument* document = ActiveDocument()) SetFocus(document->editor);
+}
+
+// ---- Batch line deletion ------------------------------------------------------------------
+// Deletes whole lines by position (before / after line N, a range, a list,
+// first / last N, every N-th, odd / even), by content (containing a keyword
+// or not, blank, duplicates), or part of every line (the first / last N
+// characters, before / after a keyword). Line numbers count from the first
+// line of what is processed (the selection's first line when it is the scope).
+
+enum BatchDeleteMode : int {
+    kBdBefore, kBdAfter, kBdRange, kBdList, kBdFirst, kBdLast, kBdEveryNth, kBdOdd, kBdEven,
+    kBdContains, kBdNotContains, kBdBlank, kBdDuplicate,
+    kBdCharsFirst, kBdCharsKeep, kBdCharsLast, kBdBeforeText, kBdAfterText, kBdModeCount
+};
+
+const wchar_t* const kBatchDeleteModeNames[kBdModeCount] = {
+    L"删除第 N 行之前的所有行", L"删除第 N 行之后的所有行", L"删除第 N 行到第 M 行", L"删除指定行（如 1,3,5-8,20-）",
+    L"删除前 N 行", L"删除最后 N 行", L"每 N 行删除其中第 M 行", L"删除奇数行（第 1、3、5… 行）", L"删除偶数行（第 2、4、6… 行）",
+    L"删除包含关键词的行", L"删除不包含关键词的行", L"删除空白行", L"删除重复行（保留第一次出现）",
+    L"删除每行前 N 个字符", L"每行只保留前 N 个字符", L"删除每行最后 N 个字符", L"删除每行关键词之前的内容", L"删除每行关键词之后的内容"};
+
+struct BatchDeleteRule {
+    int mode = kBdBefore;
+    int n = 1;
+    int m = 1;
+    std::wstring keyword;   // keyword, or the line list for kBdList
+    bool regex = false;
+    bool matchCase = false;
+    bool inclusive = false;  // line N itself / the keyword itself is deleted too
+    PrefixSuffixScope scope = PrefixSuffixScope::CurrentDocument;
+};
+
+BatchDeleteRule g_lastBatchDelete;
+
+struct BatchDeleteResult {
+    std::wstring text;
+    int totalLines = 0;
+    int deletedLines = 0;
+    int changedLines = 0;
+    std::vector<std::pair<int, std::wstring>> removed;  // line number, what was removed (preview)
+};
+
+bool BatchDeleteUsesKeyword(int mode) {
+    return mode == kBdContains || mode == kBdNotContains || mode == kBdBeforeText || mode == kBdAfterText;
+}
+
+// "1,3,5-8,20-" -> the set; an open end runs to `total`.
+bool ParseLineList(const std::wstring& spec, int total, std::vector<bool>& selected, std::wstring& error) {
+    selected.assign(static_cast<size_t>(total) + 2, false);
+    std::wstring normalized;
+    for (const wchar_t c : spec) normalized += (c == L'，' || c == L'、' || c == L';' || c == L'；' || c == L' ') ? L',' : (c == L'～' || c == L'~' || c == L'－' || c == L'—') ? L'-' : c;
+    std::wistringstream parts(normalized);
+    bool any = false;
+    for (std::wstring part; std::getline(parts, part, L',');) {
+        if (part.empty()) continue;
+        const size_t dash = part.find(L'-');
+        const std::wstring first = part.substr(0, dash), last = dash == std::wstring::npos ? first : part.substr(dash + 1);
+        if ((!first.empty() && !std::all_of(first.begin(), first.end(), iswdigit)) || (!last.empty() && !std::all_of(last.begin(), last.end(), iswdigit))) {
+            error = L"无法识别“" + part + L"”，请写成 1,3,5-8,20- 这样的形式";
+            return false;
+        }
+        const int from = first.empty() ? 1 : _wtoi(first.c_str());
+        const int to = last.empty() ? total : _wtoi(last.c_str());
+        for (int line = std::max(1, from); line <= std::min(total, to); ++line) selected[static_cast<size_t>(line)] = true;
+        any = true;
+    }
+    if (!any) error = L"填写要删除的行号，如 1,3,5-8,20-";
+    return any;
+}
+
+BatchDeleteResult TransformBatchDelete(const std::wstring& text, const BatchDeleteRule& rule, std::wstring& error) {
+    BatchDeleteResult result;
+    const std::vector<std::wstring> lines = SplitLines(text);
+    const int total = static_cast<int>(lines.size());
+    result.totalLines = total;
+    const int n = std::max(0, rule.n), m = std::max(0, rule.m);
+    std::unique_ptr<std::wregex> pattern;
+    if (BatchDeleteUsesKeyword(rule.mode)) {
+        if (rule.keyword.empty()) { error = L"填写关键词"; return {}; }
+        if (rule.regex) {
+            try {
+                pattern = std::make_unique<std::wregex>(rule.keyword, std::regex::ECMAScript | (rule.matchCase ? std::regex::flag_type{} : std::regex::icase));
+            } catch (const std::regex_error&) {
+                error = L"正则表达式无效";
+                return {};
+            }
+        }
+    }
+    // Where the keyword is in a line: start and length, or false.
+    const auto find = [&](const std::wstring& line, size_t& start, size_t& length) {
+        if (pattern) {
+            std::wsmatch match;
+            if (!std::regex_search(line, match, *pattern)) return false;
+            start = static_cast<size_t>(match.position());
+            length = static_cast<size_t>(match.length());
+            return true;
+        }
+        if (rule.matchCase) start = line.find(rule.keyword);
+        else {
+            std::wstring lowerLine = line, lowerKey = rule.keyword;
+            for (wchar_t& c : lowerLine) c = static_cast<wchar_t>(towlower(c));
+            for (wchar_t& c : lowerKey) c = static_cast<wchar_t>(towlower(c));
+            start = lowerLine.find(lowerKey);
+        }
+        length = rule.keyword.size();
+        return start != std::wstring::npos;
+    };
+    std::vector<bool> listed;
+    if (rule.mode == kBdList && !ParseLineList(rule.keyword, total, listed, error)) return {};
+    if ((rule.mode == kBdBefore || rule.mode == kBdAfter || rule.mode == kBdRange || rule.mode == kBdEveryNth) && n < 1) { error = L"N 至少为 1"; return {}; }
+    if (rule.mode == kBdRange && m < n) { error = L"M 不能小于 N"; return {}; }
+    if (rule.mode == kBdEveryNth && (m < 1 || m > n)) { error = L"M 应在 1 到 N 之间"; return {}; }
+    std::unordered_set<std::wstring> seen;
+    std::vector<std::wstring> kept;
+    kept.reserve(lines.size());
+    for (int index = 0; index < total; ++index) {
+        const int number = index + 1;
+        const std::wstring& line = lines[static_cast<size_t>(index)];
+        bool remove = false;
+        switch (rule.mode) {
+        case kBdBefore: remove = rule.inclusive ? number <= n : number < n; break;
+        case kBdAfter: remove = rule.inclusive ? number >= n : number > n; break;
+        case kBdRange: remove = number >= n && number <= m; break;
+        case kBdList: remove = listed[static_cast<size_t>(number)]; break;
+        case kBdFirst: remove = number <= n; break;
+        case kBdLast: remove = number > total - n; break;
+        case kBdEveryNth: remove = (index % n) + 1 == m; break;
+        case kBdOdd: remove = number % 2 == 1; break;
+        case kBdEven: remove = number % 2 == 0; break;
+        case kBdContains:
+        case kBdNotContains: {
+            size_t start = 0, length = 0;
+            const bool found = find(line, start, length);
+            remove = rule.mode == kBdContains ? found : !found;
+            break;
+        }
+        case kBdBlank: remove = TrimCopy(line).empty(); break;
+        case kBdDuplicate: remove = !seen.insert(line).second; break;
+        default: {
+            // Part of the line.
+            std::wstring changed = line;
+            size_t start = 0, length = 0;
+            switch (rule.mode) {
+            case kBdCharsFirst: changed.erase(0, std::min(changed.size(), static_cast<size_t>(n))); break;
+            case kBdCharsKeep: if (changed.size() > static_cast<size_t>(n)) changed.resize(static_cast<size_t>(n)); break;
+            case kBdCharsLast: changed.resize(changed.size() - std::min(changed.size(), static_cast<size_t>(n))); break;
+            case kBdBeforeText: if (find(line, start, length)) changed.erase(0, rule.inclusive ? start + length : start); break;
+            case kBdAfterText: if (find(line, start, length)) changed.erase(rule.inclusive ? start : start + length); break;
+            default: break;
+            }
+            if (changed != line) {
+                ++result.changedLines;
+                if (result.removed.size() < 500) {
+                    // What went: the removed part, shown in place of the line.
+                    std::wstring gone;
+                    if (rule.mode == kBdCharsKeep || rule.mode == kBdAfterText) gone = L"…" + line.substr(changed.size());
+                    else if (rule.mode == kBdCharsLast) gone = L"…" + line.substr(changed.size());
+                    else gone = line.substr(0, line.size() - changed.size()) + L"…";
+                    result.removed.emplace_back(number, gone);
+                }
+            }
+            kept.push_back(std::move(changed));
+            continue;
+        }
+        }
+        if (remove) {
+            ++result.deletedLines;
+            if (result.removed.size() < 500) result.removed.emplace_back(number, line);
+        } else {
+            kept.push_back(line);
+        }
+    }
+    result.text = JoinLines(kept, L"\r");
+    return result;
+}
+
+struct BatchDeleteDialogState {
+    BatchDeleteRule rule;
+    HWND mode = nullptr, scope = nullptr, n = nullptr, m = nullptr, keyword = nullptr;
+    HWND nLabel = nullptr, mLabel = nullptr, keywordLabel = nullptr;
+    HWND regex = nullptr, matchCase = nullptr, inclusive = nullptr;
+    HWND summary = nullptr, removed = nullptr, after = nullptr;
+    bool done = false, accepted = false, populating = false;
+};
+
+enum : int { kBdMode = 50201, kBdScope, kBdN, kBdM, kBdKeyword, kBdRegex, kBdMatchCase, kBdInclusive, kBdSummary, kBdRemoved, kBdAfterBox };
+
+bool BatchDeleteSource(int index, PrefixSuffixScope scope, CHARRANGE& range, std::wstring& text) {
+    PrefixSuffixRule probe;
+    probe.scope = scope;
+    return PrefixSuffixSourceForDocument(index, probe, range, text);
+}
+
+void BatchDeleteReadControls(BatchDeleteDialogState& state) {
+    state.rule.mode = static_cast<int>(std::max<LRESULT>(0, SendMessageW(state.mode, CB_GETCURSEL, 0, 0)));
+    state.rule.scope = static_cast<PrefixSuffixScope>(std::max<LRESULT>(0, SendMessageW(state.scope, CB_GETCURSEL, 0, 0)));
+    state.rule.n = _wtoi(GetWindowTextValue(state.n).c_str());
+    state.rule.m = _wtoi(GetWindowTextValue(state.m).c_str());
+    state.rule.keyword = GetWindowTextValue(state.keyword);
+    state.rule.regex = SendMessageW(state.regex, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    state.rule.matchCase = SendMessageW(state.matchCase, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    state.rule.inclusive = SendMessageW(state.inclusive, BM_GETCHECK, 0, 0) == BST_CHECKED;
+}
+
+// Labels and which fields take part, for the chosen way of deleting.
+void BatchDeleteUpdateFields(BatchDeleteDialogState& state) {
+    const int mode = state.rule.mode;
+    const bool usesN = mode <= kBdEveryNth && mode != kBdList ? true : (mode == kBdCharsFirst || mode == kBdCharsKeep || mode == kBdCharsLast);
+    const bool usesM = mode == kBdRange || mode == kBdEveryNth;
+    const bool usesText = mode == kBdList || BatchDeleteUsesKeyword(mode);
+    EnableWindow(state.n, usesN);
+    EnableWindow(state.m, usesM);
+    EnableWindow(state.keyword, usesText);
+    EnableWindow(state.regex, BatchDeleteUsesKeyword(mode));
+    EnableWindow(state.matchCase, BatchDeleteUsesKeyword(mode));
+    EnableWindow(state.inclusive, mode == kBdBefore || mode == kBdAfter || mode == kBdBeforeText || mode == kBdAfterText);
+    SetWindowTextW(state.nLabel, mode == kBdEveryNth ? L"每 N 行" : (mode >= kBdCharsFirst ? L"N（字符数）" : L"N（行号 / 行数）"));
+    SetWindowTextW(state.mLabel, mode == kBdEveryNth ? L"删除其中第 M 行" : L"M（结束行）");
+    SetWindowTextW(state.keywordLabel, mode == kBdList ? L"要删除的行号" : L"关键词");
+    SetWindowTextW(state.inclusive, mode == kBdBefore || mode == kBdAfter ? L"第 N 行本身也删除" : L"关键词本身也删除");
+    SendMessageW(state.keyword, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(mode == kBdList ? L"1,3,5-8,20-（20- 表示到末尾）" : L"要查找的文字"));
+}
+
+std::wstring BatchDeletePreviewList(const BatchDeleteResult& result) {
+    std::wstring out;
+    for (const auto& [line, text] : result.removed) {
+        wchar_t number[24]{};
+        swprintf_s(number, L"%5d │ ", line);
+        out += number + text + L"\r\n";
+    }
+    if (result.removed.size() >= 500) out += L"……（只显示前 500 处）";
+    return out;
+}
+
+void BatchDeleteRefresh(BatchDeleteDialogState& state) {
+    if (state.populating) return;
+    BatchDeleteReadControls(state);
+    BatchDeleteUpdateFields(state);
+    std::wstring error;
+    BatchDeleteResult aggregate;
+    std::wstring activeAfter;
+    BatchDeleteResult activeResult;
+    for (int index = 0; index < static_cast<int>(g_app.documents.size()); ++index) {
+        if (state.rule.scope != PrefixSuffixScope::AllDocuments && index != g_app.activeIndex) continue;
+        CHARRANGE range{};
+        std::wstring source;
+        if (!BatchDeleteSource(index, state.rule.scope, range, source)) continue;
+        BatchDeleteResult item = TransformBatchDelete(source, state.rule, error);
+        if (!error.empty()) break;
+        aggregate.totalLines += item.totalLines;
+        aggregate.deletedLines += item.deletedLines;
+        aggregate.changedLines += item.changedLines;
+        if (index == g_app.activeIndex) activeResult = std::move(item);
+    }
+    std::wstring summary;
+    if (!error.empty()) summary = error;
+    else {
+        summary = L"共 " + std::to_wstring(aggregate.totalLines) + L" 行";
+        if (state.rule.mode >= kBdCharsFirst) summary += L"，将修改 " + std::to_wstring(aggregate.changedLines) + L" 行";
+        else summary += L"，将删除 " + std::to_wstring(aggregate.deletedLines) + L" 行，保留 " + std::to_wstring(aggregate.totalLines - aggregate.deletedLines) + L" 行";
+        if (state.rule.scope == PrefixSuffixScope::AllDocuments) summary += L"（所有已打开文档合计；下方预览为当前标签）";
+        if (state.rule.scope == PrefixSuffixScope::Selection) summary += L"（行号从选中的第一行算起）";
+    }
+    SetWindowTextW(state.summary, summary.c_str());
+    SetWindowTextW(state.removed, error.empty() ? BatchDeletePreviewList(activeResult).c_str() : L"");
+    std::vector<std::wstring> afterLines = SplitLines(activeResult.text);
+    if (afterLines.size() > 500) { afterLines.resize(500); afterLines.push_back(L"……（只显示前 500 行）"); }
+    SetWindowTextW(state.after, error.empty() ? JoinLines(afterLines, L"\r\n").c_str() : L"");
+}
+
+void BatchDeleteApply(const BatchDeleteRule& rule) {
+    std::wstring error;
+    int changedDocuments = 0, deleted = 0, changed = 0;
+    const int active = g_app.activeIndex;
+    g_app.loading = true;
+    for (int index = 0; index < static_cast<int>(g_app.documents.size()); ++index) {
+        if (rule.scope != PrefixSuffixScope::AllDocuments && index != active) continue;
+        CHARRANGE range{};
+        std::wstring source;
+        if (!BatchDeleteSource(index, rule.scope, range, source)) continue;
+        BatchDeleteResult item = TransformBatchDelete(source, rule, error);
+        if (!error.empty()) break;
+        if (item.text == source) continue;
+        TabDocument& document = g_app.documents[static_cast<size_t>(index)];
+        SendMessageW(document.editor, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&range));
+        ReplaceEditorSelection(document.editor, item.text);  // one undo step
+        { const std::wstring loaded = GetEditorRawText(document.editor); document.textHash = HashText(loaded); document.logicalLineCount = CountRealLines(loaded); document.textLength = static_cast<LONG>(loaded.size()); }
+        document.modified = true;
+        document.syntaxStale = true;
+        MarkRecoveryDirty(index);
+        UpdateTabTitle(index);
+        deleted += item.deletedLines;
+        changed += item.changedLines;
+        ++changedDocuments;
+    }
+    g_app.loading = false;
+    if (!error.empty()) { MessageBoxW(g_app.window, error.c_str(), kWindowTitle, MB_ICONWARNING); return; }
+    if (changedDocuments == 0) { ShowNotice(L"没有需要删除的内容"); return; }
+    if (TabDocument* document = ActiveDocument()) SetTimer(g_app.window, kTimerHighlight, kHighlightDelayMs, nullptr), (void)document;
+    RefreshGutter();
+    UpdateStatusBar();
+    SetMenuState();
+    ShowNotice((rule.mode >= kBdCharsFirst ? L"已修改 " + std::to_wstring(changed) + L" 行" : L"已删除 " + std::to_wstring(deleted) + L" 行") +
+               L"（" + std::to_wstring(changedDocuments) + L" 个标签，可用 Ctrl+Z 撤销）");
+}
+
+LRESULT CALLBACK BatchDeleteDialogProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto* state = reinterpret_cast<BatchDeleteDialogState*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    switch (message) {
+    case WM_CREATE: {
+        state = static_cast<BatchDeleteDialogState*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+        const auto font = [](HWND control, HFONT f) { SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(f), TRUE); return control; };
+        const auto label = [&](const wchar_t* text, int x, int y, int width) {
+            return font(CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE | SS_NOPREFIX, Scale(x), Scale(y), Scale(width), Scale(22), window, nullptr, g_app.instance, nullptr), g_app.uiFont);
+        };
+        const auto combo = [&](int id, int x, int y, int width) {
+            HWND control = font(CreateWindowExW(0, L"COMBOBOX", nullptr, WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+                Scale(x), Scale(y), Scale(width), Scale(420), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_app.instance, nullptr), g_app.uiFont);
+            if (g_app.darkTheme) SetWindowTheme(control, L"DarkMode_CFD", nullptr);
+            return control;
+        };
+        const auto edit = [&](int id, int x, int y, int width, int height = 26, DWORD style = ES_AUTOHSCROLL) {
+            HWND control = font(CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", nullptr, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
+                Scale(x), Scale(y), Scale(width), Scale(height), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_app.instance, nullptr), g_app.uiFont);
+            SetWindowTheme(control, g_app.darkTheme ? L"DarkMode_CFD" : L"Explorer", nullptr);
+            return control;
+        };
+        const auto check = [&](int id, const wchar_t* text, int x, int y, int width) {
+            HWND control = font(CreateWindowExW(0, L"BUTTON", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+                Scale(x), Scale(y), Scale(width), Scale(24), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_app.instance, nullptr), g_app.uiFont);
+            ThemeCheckbox(control);
+            return control;
+        };
+        label(L"删除方式", 16, 14, 200);
+        state->mode = combo(kBdMode, 16, 36, 380);
+        for (const wchar_t* name : kBatchDeleteModeNames) SendMessageW(state->mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+        label(L"处理范围", 412, 14, 200);
+        state->scope = combo(kBdScope, 412, 36, 260);
+        for (const wchar_t* item : {L"当前选中文本（按整行）", L"当前文档", L"所有已打开文档"}) SendMessageW(state->scope, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
+        state->nLabel = label(L"N", 16, 78, 140);
+        state->n = edit(kBdN, 16, 100, 130, 26, ES_AUTOHSCROLL | ES_NUMBER);
+        state->mLabel = label(L"M", 162, 78, 140);
+        state->m = edit(kBdM, 162, 100, 130, 26, ES_AUTOHSCROLL | ES_NUMBER);
+        state->keywordLabel = label(L"关键词", 308, 78, 200);
+        state->keyword = edit(kBdKeyword, 308, 100, 364);
+        state->regex = check(kBdRegex, L"使用正则表达式", 16, 136, 160);
+        state->matchCase = check(kBdMatchCase, L"区分大小写", 186, 136, 120);
+        state->inclusive = check(kBdInclusive, L"第 N 行本身也删除", 316, 136, 260);
+        state->summary = label(L"", 16, 172, 860);
+        label(L"将被删除的内容（行号 │ 内容）", 16, 202, 420);
+        label(L"处理后（当前标签）", 452, 202, 420);
+        state->removed = edit(kBdRemoved, 16, 224, 424, 330, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_HSCROLL | ES_AUTOHSCROLL);
+        state->after = edit(kBdAfterBox, 452, 224, 424, 330, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_HSCROLL | ES_AUTOHSCROLL);
+        SendMessageW(state->removed, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.editorFont), TRUE);
+        SendMessageW(state->after, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.editorFont), TRUE);
+        HWND ok = font(CreateWindowExW(0, L"BUTTON", L"执行删除", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            Scale(684), Scale(570), Scale(92), Scale(30), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), g_app.instance, nullptr), g_app.uiFont);
+        HWND cancel = font(CreateWindowExW(0, L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+            Scale(784), Scale(570), Scale(92), Scale(30), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), g_app.instance, nullptr), g_app.uiFont);
+        ThemePushButtons({ok, cancel});
+        label(L"执行后可用 Ctrl+Z 一步撤销", 16, 576, 400);
+        // The last settings, with the selection as scope when something is selected.
+        state->populating = true;
+        CHARRANGE selection{};
+        if (TabDocument* document = ActiveDocument()) SendMessageW(document->editor, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+        if (selection.cpMax > selection.cpMin && state->rule.scope == PrefixSuffixScope::CurrentDocument) state->rule.scope = PrefixSuffixScope::Selection;
+        SendMessageW(state->mode, CB_SETCURSEL, static_cast<WPARAM>(state->rule.mode), 0);
+        SendMessageW(state->scope, CB_SETCURSEL, static_cast<WPARAM>(state->rule.scope), 0);
+        SetWindowTextW(state->n, std::to_wstring(state->rule.n).c_str());
+        SetWindowTextW(state->m, std::to_wstring(state->rule.m).c_str());
+        SetWindowTextW(state->keyword, state->rule.keyword.c_str());
+        SendMessageW(state->regex, BM_SETCHECK, state->rule.regex ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(state->matchCase, BM_SETCHECK, state->rule.matchCase ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(state->inclusive, BM_SETCHECK, state->rule.inclusive ? BST_CHECKED : BST_UNCHECKED, 0);
+        state->populating = false;
+        BatchDeleteRefresh(*state);
+        return 0;
+    }
+    case WM_TIMER:
+        if (wParam == 1) { KillTimer(window, 1); BatchDeleteRefresh(*state); return 0; }
+        break;
+    case WM_COMMAND:
+        if (!state) break;
+        if (LOWORD(wParam) == IDOK) { BatchDeleteReadControls(*state); state->accepted = true; state->done = true; return 0; }
+        if (LOWORD(wParam) == IDCANCEL) { state->done = true; return 0; }
+        if (HIWORD(wParam) == CBN_SELCHANGE || HIWORD(wParam) == EN_CHANGE || HIWORD(wParam) == BN_CLICKED) SetTimer(window, 1, 150, nullptr);
+        return 0;
+    case WM_CLOSE:
+        if (state) state->done = true;
+        return 0;
+    case WM_ERASEBKGND: {
+        RECT client{};
+        GetClientRect(window, &client);
+        FillRect(reinterpret_cast<HDC>(wParam), &client, g_app.windowBrush);
+        return 1;
+    }
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        const ThemePalette& palette = CurrentPalette();
+        const HWND control = reinterpret_cast<HWND>(lParam);
+        const bool box = message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX || control == state->removed || control == state->after;
+        const std::wstring summary = control == state->summary ? GetWindowTextValue(control) : L"";
+        const bool problem = !summary.empty() && summary.rfind(L"共 ", 0) != 0;
+        SetTextColor(dc, problem ? (g_app.darkTheme ? RGB(244, 112, 103) : RGB(190, 30, 30)) : control == state->summary ? palette.statusText : palette.controlText);
+        SetBkColor(dc, box ? palette.controlBackground : palette.windowBackground);
+        return reinterpret_cast<LRESULT>(box ? g_app.controlBrush : g_app.windowBrush);
+    }
+    default:
+        break;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+void OpenBatchDeleteDialog() {
+    if (!ActiveDocument()) return;
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSW klass{};
+        klass.hInstance = g_app.instance;
+        klass.lpfnWndProc = Guarded<BatchDeleteDialogProc>;
+        klass.lpszClassName = L"MCnotepadBatchDelete";
+        klass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        registered = RegisterClassW(&klass) != 0;
+    }
+    BatchDeleteDialogState state;
+    state.rule = g_lastBatchDelete;
+    RECT owner{};
+    GetWindowRect(g_app.window, &owner);
+    RECT frame{0, 0, Scale(892), Scale(616)};
+    AdjustWindowRectExForDpi(&frame, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME, g_app.dpi);
+    const int width = frame.right - frame.left, height = frame.bottom - frame.top;
+    HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, L"MCnotepadBatchDelete", L"批量删除",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU, owner.left + (owner.right - owner.left - width) / 2,
+        owner.top + (owner.bottom - owner.top - height) / 2, width, height, g_app.window, nullptr, g_app.instance, &state);
+    if (!dialog) return;
+    ApplyWindowFrameTheme(dialog);
+    EnableWindow(g_app.window, FALSE);
+    ShowWindow(dialog, SW_SHOW);
+    MSG message{};
+    ModalScope modalScope;
+    while (!state.done && GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if (!IsDialogMessageW(dialog, &message)) { TranslateMessage(&message); DispatchMessageW(&message); }
+    }
+    if (message.message == WM_QUIT) PostQuitMessage(static_cast<int>(message.wParam));
+    EnableWindow(g_app.window, TRUE);
+    DestroyWindow(dialog);
+    SetForegroundWindow(g_app.window);
+    if (state.accepted) {
+        g_lastBatchDelete = state.rule;
+        if (g_lastBatchDelete.scope == PrefixSuffixScope::Selection) g_lastBatchDelete.scope = PrefixSuffixScope::CurrentDocument;
+        BatchDeleteApply(state.rule);
+    }
     if (TabDocument* document = ActiveDocument()) SetFocus(document->editor);
 }
 

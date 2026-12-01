@@ -378,6 +378,9 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         case kIdPrefixSuffix:
             OpenPrefixSuffixDialog();
             break;
+        case kIdBatchDelete:
+            OpenBatchDeleteDialog();
+            break;
         case kIdMultiCaretNext:
             AddNextLineCaret();
             break;
@@ -1014,6 +1017,31 @@ int RunSelfTests() {
         std::wstring types;
         RunCodeGenTool(L"{\"items\":[{\"qty\":1},{\"sku\":\"A\"}]}", kCodeTypeScript, types, status);
         failures += expect(types.find(L"items: Item[];") != std::wstring::npos && types.find(L"qty?: number;") != std::wstring::npos);
+    }
+    // Batch deletion (09_dialogs_rename_prefix.cpp).
+    {
+        const std::wstring ten = L"1\r2\r3\r4\r5\r6\r7\r8\r9\r10";
+        const auto run = [&](int mode, int n, int m, const std::wstring& keyword = L"", bool inclusive = false) {
+            BatchDeleteRule rule;
+            rule.mode = mode; rule.n = n; rule.m = m; rule.keyword = keyword; rule.inclusive = inclusive;
+            std::wstring error;
+            return TransformBatchDelete(ten, rule, error).text;
+        };
+        failures += expect(run(kBdBefore, 4, 0) == L"4\r5\r6\r7\r8\r9\r10" && run(kBdBefore, 4, 0, L"", true) == L"5\r6\r7\r8\r9\r10");
+        failures += expect(run(kBdAfter, 3, 0) == L"1\r2\r3" && run(kBdRange, 2, 9) == L"1\r10");
+        failures += expect(run(kBdList, 0, 0, L"1，3、5-8,10-") == L"2\r4\r9" && run(kBdFirst, 3, 0) == L"4\r5\r6\r7\r8\r9\r10");
+        failures += expect(run(kBdLast, 8, 0) == L"1\r2" && run(kBdEveryNth, 3, 3) == L"1\r2\r4\r5\r7\r8\r10");
+        failures += expect(run(kBdOdd, 0, 0) == L"2\r4\r6\r8\r10" && run(kBdContains, 0, 0, L"1") == L"2\r3\r4\r5\r6\r7\r8\r9");
+        BatchDeleteRule rule;
+        rule.mode = kBdBeforeText; rule.keyword = L"=";
+        std::wstring error;
+        failures += expect(TransformBatchDelete(L"a = 1\rb=2\rc", rule, error).text == L"= 1\r=2\rc");
+        rule.inclusive = true; rule.mode = kBdAfterText;
+        failures += expect(TransformBatchDelete(L"a = 1\rb=2\rc", rule, error).text == L"a \rb\rc");
+        rule.mode = kBdCharsKeep; rule.n = 2;
+        failures += expect(TransformBatchDelete(L"abcd\r中文测试\rx", rule, error).text == L"ab\r中文\rx");
+        rule.mode = kBdDuplicate;
+        failures += expect(TransformBatchDelete(L"a\rb\ra\rb\rc", rule, error).text == L"a\rb\rc");
     }
     // Second batch of toolbox tools: checked against published values.
     {

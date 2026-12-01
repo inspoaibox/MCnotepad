@@ -1818,6 +1818,7 @@ HMENU CreateApplicationMenu() {
     HMENU file = CreatePopupMenu();
     HMENU edit = CreatePopupMenu();
     HMENU data = CreatePopupMenu();
+    HMENU batch = CreatePopupMenu();
     HMENU search = CreatePopupMenu();
     HMENU view = CreatePopupMenu();
     HMENU lineSpacing = CreatePopupMenu();
@@ -1849,8 +1850,6 @@ HMENU CreateApplicationMenu() {
     AppendMenuW(edit, MF_STRING, kIdEditPaste, L"粘贴\tCtrl+V");
     AppendMenuW(edit, MF_STRING, kIdEditSelectAll, L"全选\tCtrl+A");
     AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(edit, MF_STRING, kIdPrefixSuffix, L"前缀与后缀批量处理...");
-    AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(edit, MF_STRING, kIdMultiCaretNext, L"添加下一行光标\tCtrl+Alt+Down");
     AppendMenuW(edit, MF_STRING, kIdRectangleSelection, L"矩形选择（按当前选区创建）");
     AppendMenuW(edit, MF_STRING, kIdClearMultiCaret, L"清除多光标");
@@ -1860,6 +1859,13 @@ HMENU CreateApplicationMenu() {
     AppendMenuW(edit, MF_STRING, kIdMacroClear, L"清除最近宏");
     AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
     AppendTextToolMenus(edit);
+    AppendMenuW(batch, MF_STRING, kIdPrefixSuffix, L"前缀与后缀...\tCtrl+Alt+P");
+    AppendMenuW(batch, MF_STRING, kIdBatchDelete, L"批量删除（按行号 / 关键词 / 字符数）...\tCtrl+Alt+D");
+    AppendMenuW(batch, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(batch, MF_STRING, kIdRemoveEmptyLines, L"删除空行");
+    AppendMenuW(batch, MF_STRING, kIdCollapseEmptyLines, L"合并连续空行");
+    AppendMenuW(batch, MF_STRING, kIdRemoveDuplicateLines, L"删除重复行");
+    AppendMenuW(batch, MF_STRING, kIdTrimBoth, L"去除行首和行尾空白");
     AppendDataGeneratorMenus(data);
 
     AppendMenuW(search, MF_STRING, kIdToolbarFind, L"查找\tCtrl+F");
@@ -1944,6 +1950,7 @@ HMENU CreateApplicationMenu() {
 
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(file), L"文件(F)");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(edit), L"编辑(E)");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(batch), L"批量处理(B)");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(data), L"数据(D)");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(search), L"搜索(S)");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"视图(V)");

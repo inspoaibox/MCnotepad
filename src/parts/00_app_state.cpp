@@ -159,6 +159,7 @@ constexpr int kIdViewZoomOut = 1248;
 constexpr int kIdViewZoomReset = 1249;
 constexpr int kIdViewLivePreview = 1250;
 constexpr int kIdInsertSymbol = 1251;
+constexpr int kIdBatchDelete = 1252;
 constexpr int kIdSearchHistoryFirst = 3101;  // ..3120
 // Text tools (Tools menu and editor right-click menu).
 enum TextToolId : int {
@@ -648,7 +649,8 @@ std::wstring ShortcutLabelForCommand(int command) {
     case kIdEditCopy: return L"编辑：复制";
     case kIdEditPaste: return L"编辑：粘贴";
     case kIdEditSelectAll: return L"编辑：全选";
-    case kIdPrefixSuffix: return L"编辑：前缀与后缀处理";
+    case kIdPrefixSuffix: return L"批量处理：前缀与后缀";
+    case kIdBatchDelete: return L"批量处理：批量删除";
     case kIdMultiCaretNext: return L"编辑：添加下一行光标";
     case kIdRectangleSelection: return L"编辑：矩形选择";
     case kIdClearMultiCaret: return L"编辑：清除多光标";
@@ -759,7 +761,7 @@ void InitializeShortcutBindings() {
     add(kIdTabNext, L"Ctrl+Tab"); add(kIdTabPrevious, L"Ctrl+Shift+Tab"); add(kIdTabTogglePinned);
     add(kIdEditUndo, L"Ctrl+Z"); add(kIdEditRedo, L"Ctrl+Y"); add(kIdEditCut, L"Ctrl+X");
     add(kIdEditCopy, L"Ctrl+C"); add(kIdEditPaste, L"Ctrl+V"); add(kIdEditSelectAll, L"Ctrl+A");
-    add(kIdPrefixSuffix, L"Ctrl+Alt+P"); add(kIdMultiCaretNext, L"Ctrl+Alt+Down");
+    add(kIdPrefixSuffix, L"Ctrl+Alt+P"); add(kIdBatchDelete, L"Ctrl+Alt+D"); add(kIdMultiCaretNext, L"Ctrl+Alt+Down");
     add(kIdRectangleSelection, L"Ctrl+Alt+R"); add(kIdClearMultiCaret, L"Ctrl+Alt+Backspace");
     add(kIdMacroToggle, L"Ctrl+Alt+M"); add(kIdMacroPlay, L"Ctrl+Alt+Shift+M"); add(kIdMacroClear);
     add(kIdToolbarFind, L"Ctrl+F"); add(kIdToolbarReplace, L"Ctrl+H"); add(kIdFindNext, L"F3");
@@ -921,6 +923,7 @@ LRESULT CALLBACK Guarded(HWND window, UINT message, WPARAM wParam, LPARAM lParam
 // Live preview (20_preview.cpp).
 void UpdatePreviewForActiveTab();
 void ShowSymbolTool();
+void OpenBatchDeleteDialog();
 void ToggleLivePreview();
 void PreviewOnTextChanged(HWND editor);
 void PreviewOnEditorScrolled(HWND editor);
