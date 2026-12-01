@@ -15,6 +15,7 @@ struct SplitState {
     HWND mirror = nullptr;      // second view of the active document
     HWND other = nullptr;       // the other tab's editor (two-tab split)
     bool activeSecond = false;  // two-tab split: the active tab is in the second pane
+    bool mirrorFocused = false; // same-file split: the second view had the focus last
     int percent = 50;           // size of the first pane
     RECT first{}, second{}, gap{};
     bool dragging = false;
@@ -94,6 +95,7 @@ void SplitMirrorMenu(HWND mirror, POINT screen) {
 
 LRESULT CALLBACK SplitMirrorProc(HWND mirror, UINT message, WPARAM wParam, LPARAM lParam) {
     const WNDPROC previous = g_split.mirrorProc;
+    if (message == WM_SETFOCUS) g_split.mirrorFocused = true;
     if (message == WM_KEYDOWN || message == WM_CHAR) {
         if (CompletionHandleKey(mirror, message, wParam) == 1) return 0;
     }
@@ -139,6 +141,7 @@ bool SplitCreateMirror() {
     if (!mirror) return false;
     g_split.mirrorProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(mirror, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Guarded<SplitMirrorProc>)));
     g_split.mirror = mirror;
+    g_split.mirrorFocused = false;
     ApplyEditorTheme(mirror);
     SplitSyncMirror();
     return true;
@@ -218,6 +221,26 @@ bool SplitSwapOnSelect(HWND previous, HWND next) {
     }
     g_split.other = previous;
     g_split.activeSecond = !g_split.activeSecond;
+    return true;
+}
+
+// Called by SelectTab when another tab is selected while one file is shown in
+// both panes. The pane that was used last takes the new tab; the other keeps
+// the file it shows, now as that tab's own editor. True: `previous` stays visible.
+bool SplitKeepPrevious(HWND previous, HWND next) {
+    if (!g_split.mirror || !previous || previous == next || !IsWindow(previous)) return false;
+    if (!IsScintillaEditor(previous) || !IsScintillaEditor(next)) return false;
+    const bool newInSecond = g_split.mirrorFocused;
+    if (!newInSecond) {
+        // The file stays in the second pane: show it where the second view was.
+        const sptr_t line = Sci(g_split.mirror, SCI_GETFIRSTVISIBLELINE);
+        const sptr_t anchor = Sci(g_split.mirror, SCI_GETANCHOR), caret = Sci(g_split.mirror, SCI_GETCURRENTPOS);
+        Sci(previous, SCI_SETSEL, anchor, caret);
+        Sci(previous, SCI_SETFIRSTVISIBLELINE, line);
+    }
+    SplitDestroyMirror();
+    g_split.other = previous;
+    g_split.activeSecond = newInSecond;
     return true;
 }
 

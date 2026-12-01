@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MCnotepad VERSION 0.3.8 LANGUAGES C CXX RC)
+project(MCnotepad VERSION 0.3.9 LANGUAGES C CXX RC)
 
 include(CTest)
 

@@ -80,9 +80,12 @@ void SelectTab(int index) {
     const bool hadActive = g_app.activeIndex >= 0 && g_app.activeIndex < static_cast<int>(g_app.documents.size());
     const bool splitSwap = SplitSwapOnSelect(hadActive ? g_app.documents[static_cast<size_t>(g_app.activeIndex)].editor : nullptr,
         g_app.documents[static_cast<size_t>(index)].editor);
+    // One file in both panes: the other pane keeps it, the new tab takes this one.
+    const bool splitKeep = !splitSwap && hadActive && SplitKeepPrevious(
+        g_app.documents[static_cast<size_t>(g_app.activeIndex)].editor, g_app.documents[static_cast<size_t>(index)].editor);
     if (hadActive) {
         CaptureEditorState(g_app.documents[static_cast<size_t>(g_app.activeIndex)]);
-        if (!splitSwap) ShowWindow(g_app.documents[static_cast<size_t>(g_app.activeIndex)].editor, SW_HIDE);
+        if (!splitSwap && !splitKeep) ShowWindow(g_app.documents[static_cast<size_t>(g_app.activeIndex)].editor, SW_HIDE);
     }
 
     g_app.activeIndex = index;
@@ -94,7 +97,7 @@ void SelectTab(int index) {
     }
     // Lay out for this document's line-number width before placing it, so its
     // editor is resized at most once (each resize lays a large document out again).
-    if (splitSwap || (g_app.showLineNumbers && GutterWidthFor(document.editor) != g_app.gutterWidth)) LayoutChildren(g_app.window);
+    if (splitSwap || splitKeep || (g_app.showLineNumbers && GutterWidthFor(document.editor) != g_app.gutterWidth)) LayoutChildren(g_app.window);
     else PositionEditor(document.editor);
     ShowWindow(document.editor, SW_SHOW);
     SetFocus(document.editor);
@@ -576,6 +579,7 @@ void DrawEditorGuides(HWND editor) {
 LRESULT CALLBACK EditorProc(HWND editor, UINT message, WPARAM wParam, LPARAM lParam) {
     const auto oldIt = g_editorProcs.find(editor);
     const WNDPROC oldProc = oldIt != g_editorProcs.end() ? oldIt->second : nullptr;
+    if (message == WM_SETFOCUS && g_split.mirror && editor != g_split.mirror) g_split.mirrorFocused = false;
     if (message == WM_SETFOCUS && editor == g_split.other) PostMessageW(g_app.window, kMessageSplitFocus, 0, reinterpret_cast<LPARAM>(editor));
     // The completion list and snippet placeholders take Tab, Enter, Esc and the arrows first.
     if (message == WM_KEYDOWN || message == WM_CHAR) {
