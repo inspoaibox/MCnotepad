@@ -1779,7 +1779,7 @@ void SetMenuState() {
     EnableMenuItem(menu, kIdFileReopenClosed, MF_BYCOMMAND |
         (g_app.closedTabs.empty() ? MF_GRAYED : MF_ENABLED));
     if (g_app.themeMenu) {
-        CheckMenuRadioItem(g_app.themeMenu, kIdThemeDark, kIdThemeBlue,
+        CheckMenuRadioItem(g_app.themeMenu, kIdThemeDark, kIdThemeLast,
             kIdThemeDark + static_cast<int>(g_app.theme), MF_BYCOMMAND);
     }
     CheckMenuItem(menu, kIdToolbarLineNumbers, MF_BYCOMMAND |
@@ -1944,10 +1944,7 @@ HMENU CreateApplicationMenu() {
     AppendMenuW(tools, MF_STRING, kIdCompareFolders, L"比较文件夹...");
     AppendMenuW(tools, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(tools, MF_STRING, kIdOpenLogViewer, L"日志查看器（大文件）...");
-    AppendMenuW(theme, MF_STRING, kIdThemeDark, L"深色");
-    AppendMenuW(theme, MF_STRING, kIdThemeLight, L"浅色");
-    AppendMenuW(theme, MF_STRING, kIdThemeGreen, L"护眼绿");
-    AppendMenuW(theme, MF_STRING, kIdThemeBlue, L"暗夜蓝");
+    AppendThemeMenuItems(theme);
     g_app.themeMenu = theme;
     AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(theme), L"主题");
     AppendMenuW(settings, MF_SEPARATOR, 0, nullptr);
@@ -2171,7 +2168,7 @@ void LoadPersistedSession() {
             fs::copy_options::overwrite_existing, copyError);
     }
 
-    g_app.theme = static_cast<ThemeKind>(std::clamp(persistedTheme, 0, 3));
+    g_app.theme = static_cast<ThemeKind>(std::clamp(persistedTheme, 0, kThemeCount - 1));
     g_app.lineSpacingPercent = std::clamp(persistedLineSpacing, 50, 300);
     g_app.topSpacingPixels = std::clamp(persistedTopSpacing, 0, 40);
     g_app.showLineNumbers = persistedShowLineNumbers != 0;

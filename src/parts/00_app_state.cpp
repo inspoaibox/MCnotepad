@@ -220,6 +220,8 @@ constexpr int kIdThemeDark = 1501;
 constexpr int kIdThemeLight = 1502;
 constexpr int kIdThemeGreen = 1503;
 constexpr int kIdThemeBlue = 1504;
+constexpr int kThemeCount = 12;
+constexpr int kIdThemeLast = kIdThemeDark + kThemeCount - 1;  // one command per ThemeKind
 constexpr int kIdSettingsFont = 1701;
 constexpr int kIdSettingsSize = 1702;
 constexpr int kIdSettingsTheme = 1703;
@@ -299,7 +301,26 @@ constexpr int kIdDataDialogCopy = 1969;
 constexpr int kIdDataDialogNewTab = 1970;
 constexpr int kIdDataDialogSaveTemplate = 1971;
 
-enum class ThemeKind { Dark = 0, Light = 1, Green = 2, Blue = 3 };
+// The numbers are saved in session.dat; add new themes at the end.
+enum class ThemeKind { Dark = 0, Light = 1, Green = 2, Blue = 3, Black = 4, Mocha = 5, Violet = 6, Polar = 7, Teal = 8, Parchment = 9, Sky = 10, Sakura = 11 };
+constexpr const wchar_t* kThemeNames[kThemeCount] = {L"深色", L"浅色", L"护眼绿", L"暗夜蓝", L"纯黑", L"摩卡", L"紫夜", L"极地", L"墨青", L"羊皮纸", L"晴空蓝", L"樱花粉"};
+// Menu and settings order: dark themes, then light ones.
+constexpr int kThemeOrder[kThemeCount] = {0, 3, 4, 5, 6, 7, 8, 1, 2, 9, 10, 11};
+constexpr int kDarkThemeCount = 7;
+inline bool ThemeIsDark(ThemeKind theme) {
+    for (int i = 0; i < kDarkThemeCount; ++i) if (kThemeOrder[i] == static_cast<int>(theme)) return true;
+    return false;
+}
+inline int ThemeOrderIndex(ThemeKind theme) {
+    for (int i = 0; i < kThemeCount; ++i) if (kThemeOrder[i] == static_cast<int>(theme)) return i;
+    return 0;
+}
+inline void AppendThemeMenuItems(HMENU menu) {
+    for (int i = 0; i < kThemeCount; ++i) {
+        if (i == kDarkThemeCount) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(kIdThemeDark + kThemeOrder[i]), kThemeNames[kThemeOrder[i]]);
+    }
+}
 enum class CloseBehavior { Prompt = 0, Direct = 1, Save = 2 };
 enum class WindowCloseBehavior { Exit = 0, MinimizeToTray = 1, Prompt = 2 };
 
@@ -624,6 +645,7 @@ std::wstring Utf8ToWide(std::string_view value);
 std::wstring DataGeneratorLabel(int command);
 
 std::wstring ShortcutLabelForCommand(int command) {
+    if (command >= kIdThemeDark && command <= kIdThemeLast) return std::wstring(L"设置：切换到") + kThemeNames[command - kIdThemeDark] + L"主题";
     switch (command) {
     case kIdExtractDates: return L"文本：提取日期/时间";
     case kIdExtractPhones: return L"文本：提取手机号";
@@ -711,10 +733,6 @@ std::wstring ShortcutLabelForCommand(int command) {
     case kIdOpenLogViewer: return L"工具：日志查看器";
     case kIdToolbarSettings: return L"设置：偏好设置";
     case kIdSettingsShortcuts: return L"设置：快捷键设置";
-    case kIdThemeDark: return L"设置：切换到深色主题";
-    case kIdThemeLight: return L"设置：切换到浅色主题";
-    case kIdThemeGreen: return L"设置：切换到护眼绿主题";
-    case kIdThemeBlue: return L"设置：切换到暗夜蓝主题";
     case kIdLineSpacingSingle: return L"视图：行距 1.0 倍";
     case kIdLineSpacing115: return L"视图：行距 1.15 倍";
     case kIdLineSpacing150: return L"视图：行距 1.5 倍";
@@ -793,7 +811,7 @@ void InitializeShortcutBindings() {
     add(kIdToolbarFormat, L"Shift+Alt+F"); add(kIdToggleToolbox, L"Ctrl+Shift+D"); add(kIdToolbarRun, L"F5");
     add(kIdCompareWithFile); add(kIdCompareFiles); add(kIdCompareStructure); add(kIdCompareFolders); add(kIdOpenLogViewer);
     add(kIdToolbarSettings, L"Ctrl+,"); add(kIdSettingsShortcuts, L"Ctrl+K");
-    add(kIdThemeDark); add(kIdThemeLight); add(kIdThemeGreen); add(kIdThemeBlue);
+    for (int i = 0; i < kThemeCount; ++i) add(kIdThemeDark + kThemeOrder[i]);
     for (int command = kIdEncodingFirst; command < kIdEncodingFirst + kEncodingCount; ++command) add(command);
     for (int command = kIdLineEndingFirst; command < kIdLineEndingFirst + kLineEndingCount; ++command) add(command);
     for (int command = kIdLanguageFirst; command < kIdLanguageFirst + kLanguageCount; ++command) add(command);

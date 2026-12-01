@@ -108,9 +108,154 @@ const ThemePalette& ThemePaletteFor(ThemeKind theme) {
             .accentSoft = RGB(26, 50, 82), .syntaxTag = RGB(255, 137, 169),
             .syntaxString = RGB(240, 208, 121), .syntaxComment = RGB(110, 140, 130),
             .attention = RGB(240, 190, 100)
+        },
+        {   // Black: pure black page for OLED screens, amber accent.
+            .windowBackground = RGB(10, 10, 10), .panelBackground = RGB(10, 10, 10),
+            .panelBorder = RGB(38, 38, 38), .toolbarBackground = RGB(10, 10, 10),
+            .toolbarButtonBackground = RGB(34, 34, 34), .toolbarButtonPressed = RGB(48, 48, 48),
+            .toolbarText = RGB(230, 230, 230), .toolbarIcon = RGB(190, 190, 190),
+            .toolbarIconDisabled = RGB(80, 80, 80), .tabBarBackground = RGB(10, 10, 10),
+            .tabBackground = RGB(10, 10, 10), .tabActiveBackground = RGB(0, 0, 0),
+            .tabText = RGB(140, 140, 140), .tabActiveText = RGB(255, 255, 255),
+            .tabClose = RGB(190, 190, 190), .gutterBackground = RGB(0, 0, 0),
+            .gutterText = RGB(88, 88, 88), .editorBackground = RGB(0, 0, 0),
+            .editorText = RGB(230, 230, 230), .statusBackground = RGB(10, 10, 10),
+            .statusText = RGB(140, 140, 140), .controlBackground = RGB(22, 22, 22),
+            .controlText = RGB(230, 230, 230), .controlBorder = RGB(62, 62, 62),
+            .controlHover = RGB(34, 34, 34), .accent = RGB(255, 170, 60),
+            .accentSoft = RGB(60, 40, 14), .syntaxTag = RGB(255, 120, 150),
+            .syntaxString = RGB(236, 196, 120), .syntaxComment = RGB(120, 130, 125),
+            .attention = RGB(240, 190, 100)
+        },
+        {   // Mocha: warm olive-black (Monokai family), lime accent.
+            .windowBackground = RGB(49, 50, 44), .panelBackground = RGB(49, 50, 44),
+            .panelBorder = RGB(62, 63, 55), .toolbarBackground = RGB(49, 50, 44),
+            .toolbarButtonBackground = RGB(62, 63, 55), .toolbarButtonPressed = RGB(73, 74, 64),
+            .toolbarText = RGB(248, 248, 242), .toolbarIcon = RGB(200, 200, 190),
+            .toolbarIconDisabled = RGB(100, 100, 90), .tabBarBackground = RGB(49, 50, 44),
+            .tabBackground = RGB(49, 50, 44), .tabActiveBackground = RGB(39, 40, 34),
+            .tabText = RGB(150, 150, 138), .tabActiveText = RGB(255, 255, 250),
+            .tabClose = RGB(200, 200, 190), .gutterBackground = RGB(39, 40, 34),
+            .gutterText = RGB(110, 108, 92), .editorBackground = RGB(39, 40, 34),
+            .editorText = RGB(248, 248, 242), .statusBackground = RGB(49, 50, 44),
+            .statusText = RGB(160, 158, 142), .controlBackground = RGB(56, 57, 50),
+            .controlText = RGB(248, 248, 242), .controlBorder = RGB(80, 81, 70),
+            .controlHover = RGB(62, 63, 55), .accent = RGB(166, 226, 46),
+            .accentSoft = RGB(60, 74, 30), .syntaxTag = RGB(249, 38, 114),
+            .syntaxString = RGB(230, 219, 116), .syntaxComment = RGB(117, 113, 94),
+            .attention = RGB(253, 151, 31)
+        },
+        {   // Violet night (Dracula family): blue-grey page, purple accent.
+            .windowBackground = RGB(40, 42, 54), .panelBackground = RGB(40, 42, 54),
+            .panelBorder = RGB(58, 60, 78), .toolbarBackground = RGB(40, 42, 54),
+            .toolbarButtonBackground = RGB(56, 58, 76), .toolbarButtonPressed = RGB(68, 71, 90),
+            .toolbarText = RGB(248, 248, 242), .toolbarIcon = RGB(200, 202, 220),
+            .toolbarIconDisabled = RGB(98, 102, 130), .tabBarBackground = RGB(40, 42, 54),
+            .tabBackground = RGB(40, 42, 54), .tabActiveBackground = RGB(33, 34, 44),
+            .tabText = RGB(140, 146, 180), .tabActiveText = RGB(255, 255, 255),
+            .tabClose = RGB(200, 202, 220), .gutterBackground = RGB(33, 34, 44),
+            .gutterText = RGB(90, 98, 134), .editorBackground = RGB(33, 34, 44),
+            .editorText = RGB(248, 248, 242), .statusBackground = RGB(40, 42, 54),
+            .statusText = RGB(150, 156, 190), .controlBackground = RGB(50, 52, 68),
+            .controlText = RGB(248, 248, 242), .controlBorder = RGB(78, 82, 108),
+            .controlHover = RGB(56, 58, 76), .accent = RGB(189, 147, 249),
+            .accentSoft = RGB(60, 50, 96), .syntaxTag = RGB(255, 121, 198),
+            .syntaxString = RGB(241, 250, 140), .syntaxComment = RGB(98, 114, 164),
+            .attention = RGB(255, 184, 108)
+        },
+        {   // Polar (Nord family): cold slate, frost-blue accent.
+            .windowBackground = RGB(46, 52, 64), .panelBackground = RGB(46, 52, 64),
+            .panelBorder = RGB(59, 66, 82), .toolbarBackground = RGB(46, 52, 64),
+            .toolbarButtonBackground = RGB(59, 66, 82), .toolbarButtonPressed = RGB(67, 76, 94),
+            .toolbarText = RGB(216, 222, 233), .toolbarIcon = RGB(190, 198, 212),
+            .toolbarIconDisabled = RGB(92, 102, 122), .tabBarBackground = RGB(46, 52, 64),
+            .tabBackground = RGB(46, 52, 64), .tabActiveBackground = RGB(39, 44, 54),
+            .tabText = RGB(140, 150, 170), .tabActiveText = RGB(236, 239, 244),
+            .tabClose = RGB(190, 198, 212), .gutterBackground = RGB(39, 44, 54),
+            .gutterText = RGB(88, 98, 120), .editorBackground = RGB(39, 44, 54),
+            .editorText = RGB(216, 222, 233), .statusBackground = RGB(46, 52, 64),
+            .statusText = RGB(146, 156, 176), .controlBackground = RGB(55, 62, 77),
+            .controlText = RGB(216, 222, 233), .controlBorder = RGB(76, 86, 106),
+            .controlHover = RGB(59, 66, 82), .accent = RGB(136, 192, 208),
+            .accentSoft = RGB(50, 72, 86), .syntaxTag = RGB(216, 130, 140),
+            .syntaxString = RGB(163, 190, 140), .syntaxComment = RGB(104, 116, 140),
+            .attention = RGB(235, 203, 139)
+        },
+        {   // Deep teal (Solarized dark family).
+            .windowBackground = RGB(7, 54, 66), .panelBackground = RGB(7, 54, 66),
+            .panelBorder = RGB(16, 70, 84), .toolbarBackground = RGB(7, 54, 66),
+            .toolbarButtonBackground = RGB(16, 70, 84), .toolbarButtonPressed = RGB(24, 84, 100),
+            .toolbarText = RGB(190, 202, 200), .toolbarIcon = RGB(147, 161, 161),
+            .toolbarIconDisabled = RGB(60, 96, 106), .tabBarBackground = RGB(7, 54, 66),
+            .tabBackground = RGB(7, 54, 66), .tabActiveBackground = RGB(0, 43, 54),
+            .tabText = RGB(110, 134, 140), .tabActiveText = RGB(238, 232, 213),
+            .tabClose = RGB(147, 161, 161), .gutterBackground = RGB(0, 43, 54),
+            .gutterText = RGB(70, 104, 114), .editorBackground = RGB(0, 43, 54),
+            .editorText = RGB(160, 176, 176), .statusBackground = RGB(7, 54, 66),
+            .statusText = RGB(120, 144, 148), .controlBackground = RGB(10, 62, 76),
+            .controlText = RGB(190, 202, 200), .controlBorder = RGB(30, 88, 104),
+            .controlHover = RGB(16, 70, 84), .accent = RGB(58, 152, 220),
+            .accentSoft = RGB(10, 66, 96), .syntaxTag = RGB(220, 90, 130),
+            .syntaxString = RGB(200, 160, 40), .syntaxComment = RGB(88, 110, 117),
+            .attention = RGB(220, 150, 40)
+        },
+        {   // Parchment: warm sepia paper.
+            .windowBackground = RGB(238, 228, 208), .panelBackground = RGB(238, 228, 208),
+            .panelBorder = RGB(220, 207, 182), .toolbarBackground = RGB(238, 228, 208),
+            .toolbarButtonBackground = RGB(226, 214, 190), .toolbarButtonPressed = RGB(214, 200, 172),
+            .toolbarText = RGB(72, 56, 36), .toolbarIcon = RGB(104, 84, 58),
+            .toolbarIconDisabled = RGB(184, 170, 146), .tabBarBackground = RGB(238, 228, 208),
+            .tabBackground = RGB(238, 228, 208), .tabActiveBackground = RGB(247, 240, 224),
+            .tabText = RGB(128, 108, 82), .tabActiveText = RGB(50, 38, 22),
+            .tabClose = RGB(104, 84, 58), .gutterBackground = RGB(247, 240, 224),
+            .gutterText = RGB(178, 162, 134), .editorBackground = RGB(247, 240, 224),
+            .editorText = RGB(72, 56, 36), .statusBackground = RGB(238, 228, 208),
+            .statusText = RGB(122, 102, 76), .controlBackground = RGB(252, 247, 236),
+            .controlText = RGB(72, 56, 36), .controlBorder = RGB(208, 194, 166),
+            .controlHover = RGB(226, 214, 190), .accent = RGB(166, 96, 32),
+            .accentSoft = RGB(236, 216, 180), .syntaxTag = RGB(160, 50, 70),
+            .syntaxString = RGB(120, 92, 10), .syntaxComment = RGB(136, 124, 100),
+            .attention = RGB(190, 110, 10)
+        },
+        {   // Sky: pale blue chrome, near-white page.
+            .windowBackground = RGB(228, 238, 248), .panelBackground = RGB(228, 238, 248),
+            .panelBorder = RGB(204, 220, 236), .toolbarBackground = RGB(228, 238, 248),
+            .toolbarButtonBackground = RGB(212, 226, 242), .toolbarButtonPressed = RGB(196, 214, 234),
+            .toolbarText = RGB(30, 50, 78), .toolbarIcon = RGB(62, 90, 124),
+            .toolbarIconDisabled = RGB(160, 180, 200), .tabBarBackground = RGB(228, 238, 248),
+            .tabBackground = RGB(228, 238, 248), .tabActiveBackground = RGB(244, 249, 254),
+            .tabText = RGB(92, 116, 146), .tabActiveText = RGB(16, 34, 60),
+            .tabClose = RGB(62, 90, 124), .gutterBackground = RGB(244, 249, 254),
+            .gutterText = RGB(158, 180, 204), .editorBackground = RGB(244, 249, 254),
+            .editorText = RGB(30, 50, 78), .statusBackground = RGB(228, 238, 248),
+            .statusText = RGB(86, 110, 140), .controlBackground = RGB(252, 254, 255),
+            .controlText = RGB(30, 50, 78), .controlBorder = RGB(192, 210, 230),
+            .controlHover = RGB(212, 226, 242), .accent = RGB(36, 116, 214),
+            .accentSoft = RGB(208, 226, 248), .syntaxTag = RGB(176, 50, 104),
+            .syntaxString = RGB(140, 96, 0), .syntaxComment = RGB(110, 130, 140),
+            .attention = RGB(196, 120, 10)
+        },
+        {   // Sakura: soft pink.
+            .windowBackground = RGB(250, 232, 238), .panelBackground = RGB(250, 232, 238),
+            .panelBorder = RGB(240, 210, 220), .toolbarBackground = RGB(250, 232, 238),
+            .toolbarButtonBackground = RGB(244, 218, 228), .toolbarButtonPressed = RGB(236, 202, 216),
+            .toolbarText = RGB(84, 44, 60), .toolbarIcon = RGB(130, 80, 100),
+            .toolbarIconDisabled = RGB(206, 176, 188), .tabBarBackground = RGB(250, 232, 238),
+            .tabBackground = RGB(250, 232, 238), .tabActiveBackground = RGB(255, 246, 249),
+            .tabText = RGB(150, 104, 122), .tabActiveText = RGB(60, 26, 40),
+            .tabClose = RGB(130, 80, 100), .gutterBackground = RGB(255, 246, 249),
+            .gutterText = RGB(204, 170, 184), .editorBackground = RGB(255, 246, 249),
+            .editorText = RGB(84, 44, 60), .statusBackground = RGB(250, 232, 238),
+            .statusText = RGB(140, 96, 114), .controlBackground = RGB(255, 252, 253),
+            .controlText = RGB(84, 44, 60), .controlBorder = RGB(232, 196, 210),
+            .controlHover = RGB(244, 218, 228), .accent = RGB(214, 82, 130),
+            .accentSoft = RGB(250, 214, 228), .syntaxTag = RGB(180, 50, 100),
+            .syntaxString = RGB(150, 96, 10), .syntaxComment = RGB(150, 128, 138),
+            .attention = RGB(200, 110, 30)
         }
     };
-    return palettes[std::clamp(static_cast<int>(theme), 0, 3)];
+    static_assert(std::size(palettes) == kThemeCount);
+    return palettes[std::clamp(static_cast<int>(theme), 0, kThemeCount - 1)];
 }
 
 const ThemePalette& CurrentPalette() {
@@ -195,8 +340,7 @@ void ApplyWindowFrameTheme(HWND window) {
 
 void ApplyThemeToEditors(bool rehighlight = true) {
     const ThemePalette& palette = CurrentPalette();
-    // Green is a light theme; only Dark and Blue get dark window chrome.
-    g_app.darkTheme = g_app.theme == ThemeKind::Dark || g_app.theme == ThemeKind::Blue;
+    g_app.darkTheme = ThemeIsDark(g_app.theme);  // dark themes get dark window chrome
     DeleteObject(g_app.editorBrush);
     DeleteObject(g_app.toolbarBrush);
     DeleteObject(g_app.sidebarBrush);
@@ -221,7 +365,7 @@ void ApplyThemeToEditors(bool rehighlight = true) {
     if (g_app.gutter) InvalidateRect(g_app.gutter, nullptr, TRUE);
     ApplyMenuColorMode();
     RefreshChrome();
-    if (g_app.settingsThemeCombo) SendMessageW(g_app.settingsThemeCombo, CB_SETCURSEL, static_cast<int>(g_app.theme), 0);
+    if (g_app.settingsThemeCombo) SendMessageW(g_app.settingsThemeCombo, CB_SETCURSEL, ThemeOrderIndex(g_app.theme), 0);
     for (HWND window : {g_app.window, g_app.settingsWindow, g_app.gotoWindow}) ApplyWindowFrameTheme(window);
     if (g_app.window) {
         InvalidateRect(g_app.window, nullptr, TRUE);
@@ -255,11 +399,9 @@ std::wstring ToolbarLabel(int id) {
     case kIdToolbarWrap: return L"自动换行";
     case kIdToolbarTheme: return L"主题 ▼";
     case kIdToolbarSettings: return L"设置";
-    case kIdThemeDark: return L"深色（默认）";
-    case kIdThemeLight: return L"浅色";
-    case kIdThemeGreen: return L"护眼绿";
-    case kIdThemeBlue: return L"暗夜蓝";
-    default: return {};
+    default:
+        if (id >= kIdThemeDark && id <= kIdThemeLast) return kThemeNames[id - kIdThemeDark];
+        return {};
     }
 }
 
@@ -275,11 +417,8 @@ int ToolbarButtonWidth(int id) {
 void ShowThemeMenu(const RECT& anchor) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    AppendMenuW(menu, MF_STRING, kIdThemeDark, L"深色");
-    AppendMenuW(menu, MF_STRING, kIdThemeLight, L"浅色");
-    AppendMenuW(menu, MF_STRING, kIdThemeGreen, L"护眼绿");
-    AppendMenuW(menu, MF_STRING, kIdThemeBlue, L"暗夜蓝");
-    CheckMenuRadioItem(menu, kIdThemeDark, kIdThemeBlue,
+    AppendThemeMenuItems(menu);
+    CheckMenuRadioItem(menu, kIdThemeDark, kIdThemeLast,
         kIdThemeDark + static_cast<int>(g_app.theme), MF_BYCOMMAND);
 
     TPMPARAMS params{sizeof(params), anchor};
@@ -287,7 +426,7 @@ void ShowThemeMenu(const RECT& anchor) {
         TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_VERTICAL,
         anchor.left, anchor.bottom, g_app.window, &params);
     DestroyMenu(menu);
-    if (command >= kIdThemeDark && command <= kIdThemeBlue) {
+    if (command >= kIdThemeDark && command <= kIdThemeLast) {
         SetThemeKind(static_cast<ThemeKind>(command - kIdThemeDark));
         SetMenuState();
     }

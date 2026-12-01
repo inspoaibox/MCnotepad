@@ -50,7 +50,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         g_app.sidebarVisible = false;
         LoadLibraryW(L"Msftedit.dll");
         LoadPersistedSession();
-        g_app.darkTheme = g_app.theme == ThemeKind::Dark || g_app.theme == ThemeKind::Blue;
+        g_app.darkTheme = ThemeIsDark(g_app.theme);
         ApplyWindowFrameTheme(window);
         ApplyMenuColorMode();
         LoadSearchState();
@@ -266,6 +266,11 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             SetMenuState();
             return 0;
         }
+        if (command >= kIdThemeDark && command <= kIdThemeLast) {
+            SetThemeKind(static_cast<ThemeKind>(command - kIdThemeDark));
+            SetMenuState();
+            return 0;
+        }
         switch (command) {
         case kIdNewTabButton: NewDocument(); break;
         case kIdToolbarNew: NewDocument(); break;
@@ -404,18 +409,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         case kIdMacroClear:
             g_app.macroActions.clear();
             ShowNotice(L"最近宏已清除");
-            break;
-        case kIdThemeDark:
-            SetThemeKind(ThemeKind::Dark);
-            break;
-        case kIdThemeLight:
-            SetThemeKind(ThemeKind::Light);
-            break;
-        case kIdThemeGreen:
-            SetThemeKind(ThemeKind::Green);
-            break;
-        case kIdThemeBlue:
-            SetThemeKind(ThemeKind::Blue);
             break;
         case kIdFileNew: NewDocument(); break;
         case kIdFileOpen: OpenFileDialog(); break;

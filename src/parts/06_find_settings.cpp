@@ -822,10 +822,10 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
         addLabel(L"（Ctrl+滚轮临时缩放，Ctrl+0 恢复）", 290, 58, 230, 24);
         addLabel(L"默认主题", 26, 96, 120, 24);
         CreateSettingsControl(window, L"COMBOBOX", nullptr, CBS_DROPDOWNLIST | WS_TABSTOP,
-            kIdSettingsTheme, 160, 92, 260, 180);
-        for (const wchar_t* value : {L"深色", L"浅色", L"护眼绿", L"暗夜蓝"})
-            SendMessageW(g_app.settingsThemeCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(value));
-        SendMessageW(g_app.settingsThemeCombo, CB_SETCURSEL, static_cast<int>(g_app.theme), 0);
+            kIdSettingsTheme, 160, 92, 260, 360);
+        for (const int theme : kThemeOrder)
+            SendMessageW(g_app.settingsThemeCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kThemeNames[theme]));
+        SendMessageW(g_app.settingsThemeCombo, CB_SETCURSEL, ThemeOrderIndex(g_app.theme), 0);
         CreateSettingsControl(window, L"BUTTON", L"开机启动", BS_AUTOCHECKBOX | WS_TABSTOP,
             kIdSettingsStartup, 26, 132, 170, 26);
         SendMessageW(g_app.settingsStartupCheck, BM_SETCHECK,
@@ -883,7 +883,7 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wParam, LPARAM l
                 g_app.fontSize = g_app.defaultFontSize;  // applying the setting also ends any zoom
             }
             const int themeIndex = static_cast<int>(SendMessageW(g_app.settingsThemeCombo, CB_GETCURSEL, 0, 0));
-            if (themeIndex >= 0 && themeIndex < 4) SetThemeKind(static_cast<ThemeKind>(themeIndex));
+            if (themeIndex >= 0 && themeIndex < kThemeCount) SetThemeKind(static_cast<ThemeKind>(kThemeOrder[themeIndex]));
             g_app.showLineNumbers = SendMessageW(g_app.settingsLineNumbersCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
             g_app.wordWrap = SendMessageW(g_app.settingsWrapCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
             g_app.previewAutoOpen = SendMessageW(g_app.settingsPreviewAutoCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
