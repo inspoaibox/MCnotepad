@@ -791,11 +791,11 @@ std::wstring RenameFillTemplate(const std::wstring& pattern, int number, const R
 // Works out every target name and its status. Returns how many files change.
 int ComputeRenameTargets(std::vector<RenameItem>& items, const RenameRule& rule, std::wstring& error) {
     error.clear();
-    std::wregex pattern;
+    UserRegex pattern;
     if (rule.mode == kRenReplace && rule.regex && !rule.a.empty()) {
         try {
-            pattern = std::wregex(rule.a, rule.matchCase ? std::regex_constants::ECMAScript : std::regex_constants::ECMAScript | std::regex_constants::icase);
-        } catch (const std::regex_error&) { error = L"正则表达式有误"; return 0; }
+            pattern.Assign(rule.a, rule.matchCase ? std::regex_constants::ECMAScript : std::regex_constants::ECMAScript | std::regex_constants::icase);
+        } catch (const std::regex_error& ex) { error = L"正则表达式有误：" + RegexErrorText(ex); return 0; }
     }
     int number = BatchInt(rule.c, 1);
     for (RenameItem& item : items) {
@@ -805,7 +805,7 @@ int ComputeRenameTargets(std::vector<RenameItem>& items, const RenameRule& rule,
         switch (rule.mode) {
         case kRenReplace:
             if (rule.a.empty()) break;
-            if (rule.regex) part = std::regex_replace(part, pattern, rule.b);
+            if (rule.regex) part = pattern.Replace(part, rule.b);
             else if (rule.matchCase) {
                 for (size_t at = part.find(rule.a); at != std::wstring::npos; at = part.find(rule.a, at + rule.b.size())) part.replace(at, rule.a.size(), rule.b);
             } else {

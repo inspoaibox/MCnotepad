@@ -70,6 +70,6 @@ build\windows-x64\Release\MCnotepad.exe --self-test
 
 ## 源码结构
 
-程序是一个编译单元：`src/main.cpp` 按顺序 `#include` 了 `src/parts/` 下的 28 个部分（`00_app_state.cpp`、`00a_scintilla_editor.cpp` 到 `21_main_window.cpp`，其中 `04a_completion.cpp` 是自动补全和代码片段，`04b_split_view.cpp` 是分屏，`09b_file_tree.cpp` 是文件树， `09a_batch_tools.cpp` 是批量处理菜单的排序、去重、插入、序号和批量重命名，`14a_toolbox_tools.cpp` 是工具箱的转换和格式化工具），每个部分的用途写在 `main.cpp` 的注释里。这些部分不会单独编译（CMake 中标记为 `HEADER_FILE_ONLY`），后面的部分会用到前面部分的声明，所以新增代码请放进对应的部分，不要调整顺序。
+程序是一个编译单元：`src/main.cpp` 按顺序 `#include` 了 `src/parts/` 下的 29 个部分（`00_app_state.cpp`、`00a_scintilla_editor.cpp` 到 `21_main_window.cpp`，其中 `03a_user_regex.cpp` 是用户正则（后行断言和错误说明），`04a_completion.cpp` 是自动补全和代码片段，`04b_split_view.cpp` 是分屏，`09b_file_tree.cpp` 是文件树， `09a_batch_tools.cpp` 是批量处理菜单的排序、去重、插入、序号和批量重命名，`14a_toolbox_tools.cpp` 是工具箱的转换和格式化工具），每个部分的用途写在 `main.cpp` 的注释里。这些部分不会单独编译（CMake 中标记为 `HEADER_FILE_ONLY`），后面的部分会用到前面部分的声明，所以新增代码请放进对应的部分，不要调整顺序。
 
 版本号来自 `CMakeLists.txt`，通过 `src/version.h.in` 生成；安装程序的定义在 `installer\MCnotepad.iss`，简体中文界面文字来自 Inno Setup 官方仓库的翻译文件 `installer\ChineseSimplified.isl`。

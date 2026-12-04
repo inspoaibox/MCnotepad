@@ -1085,6 +1085,36 @@ int RunSelfTests() {
         const RECT whole = SplitLayout(area);
         failures += expect(EqualRect(&whole, &area) && !SplitActive());
     }
+    // Lookbehind in user regexes (03a_user_regex.cpp).
+    {
+        const auto all = [](const UserRegex& regex, const std::wstring& text) {
+            std::wstring out;
+            regex.ForEach(text, [&](const std::wsmatch& match, size_t) { out += match.str(0) + L"|"; return true; });
+            return out;
+        };
+        const auto flags = std::regex_constants::ECMAScript;
+        const std::wstring url = L"https://x.com/dp/B0ABC/ref=1 https://x.com/gp/B0XYZ/ https://x.com/dp/B0DEF?k=1";
+        failures += expect(all(UserRegex(L"(?<=dp/)[^/?]+", flags), url) == L"B0ABC|B0DEF|");
+        failures += expect(all(UserRegex(L"(?<!dp/)B0[A-Z]+", flags), url) == L"B0XYZ|");
+        failures += expect(all(UserRegex(L"(?<=\\$)\\d+(?=元)", flags), L"$12元 13元 $14") == L"12|");
+        failures += expect(all(UserRegex(L"(?<=a)(?<!ba)x", flags), L"ax bax cx ax") == L"x|x|");
+        failures += expect(all(UserRegex(L"(?<=^|,)[^,\n]*", flags | std::regex_constants::multiline), L"a,bb,\nc") == L"a|bb||c|");
+        failures += expect(UserRegex(L"(?<=dp/)([A-Z0-9]+)", flags).Replace(L"dp/AB1 xp/CD2 dp/EF3", L"[$1]") == L"dp/[AB1] xp/CD2 dp/[EF3]");
+        failures += expect(all(UserRegex(L"(?<=dp/)[^/]+", flags | std::regex_constants::icase), L"DP/abc") == L"abc|");
+        // Matches far from the start look back only a short stretch, not the whole text.
+        failures += expect(all(UserRegex(L"(?<=k=)\\d", flags), std::wstring(5000, L'.') + L"k=7") == L"7|");
+        const auto rejects = [](const wchar_t* pattern, const wchar_t* needle) {
+            try { UserRegex(pattern, std::regex_constants::ECMAScript); }
+            catch (const std::regex_error& error) { return RegexErrorText(error).find(needle) != std::wstring::npos; }
+            return false;
+        };
+        failures += expect(rejects(L"a(?<=b)c", L"最前面") && rejects(L"(?<name>a)", L"命名分组") && rejects(L"(?i)abc", L"内联"));
+        failures += expect(rejects(L"(?<=a)b|c", L"括号") && rejects(L"(abc", L"圆括号") && rejects(L"*a", L"重复"));
+        // Prefix / suffix tool: the suffix keeps its end anchor behind the lookbehind.
+        PrefixSuffixMatch found;
+        std::wstring error;
+        failures += expect(PrefixSuffixRegexSearch(L"name_v12", L"(?<=_v)\\d+", true, false, found, error) && found.found && found.start == 6 && found.length == 2);
+    }
     // Autocomplete and snippets (04a_completion.cpp).
     {
         const std::vector<Snippet> parsed = ParseSnippets(L"# comment\n=== for | js, py | 循环\nfor (${1:i}; ${1:i} < $2;) {\n\t$0\n}\n\n=== sig | * | \n-- $$1 ${1:me}\n=== empty | js |\n");

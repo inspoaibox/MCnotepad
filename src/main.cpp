@@ -12,6 +12,7 @@
 #include "parts/01_theme_editor_basics.cpp"  // Theme palettes, DPI helpers, TOM access, folding, multi-caret
 #include "parts/02_syntax_lexer.cpp"  // Syntax highlighting: language specs and lexer
 #include "parts/03_syntax_paint_gutter.cpp"  // Applying colours, bracket match, bookmarks, line-number gutter, string helpers
+#include "parts/03a_user_regex.cpp"  // User regular expressions: lookbehind, readable errors
 #include "parts/04_files_encoding.cpp"  // Data folder, file I/O, atomic save, encoding and language detection
 #include "parts/04a_completion.cpp"  // Autocomplete and snippets
 #include "parts/04b_split_view.cpp"  // Split view: the same file twice, or two tabs side by side

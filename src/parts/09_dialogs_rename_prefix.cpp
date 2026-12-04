@@ -306,28 +306,27 @@ bool PrefixSuffixRegexSearch(std::wstring_view line, std::wstring_view pattern, 
             (matchCase ? std::regex_constants::syntax_option_type{} : std::regex_constants::icase);
         // Suffixes are anchored at the end of the line, so "\d+" on "a1b2"
         // finds the trailing "2" rather than giving up on the first "1".
-        const std::wstring source = prefix ? std::wstring(pattern) : L"(?:" + std::wstring(pattern) + L")$";
+        const std::wstring source(pattern);
         // The live preview calls this for every line: compile once per pattern.
         static std::wstring cachedSource;
         static std::regex_constants::syntax_option_type cachedFlags{};
-        static std::unique_ptr<std::wregex> cached;
-        if (!cached || cachedSource != source || cachedFlags != flags) {
-            cached = std::make_unique<std::wregex>(source, flags);
+        static bool cachedPrefix = false;
+        static std::unique_ptr<UserRegex> cached;
+        if (!cached || cachedSource != source || cachedFlags != flags || cachedPrefix != prefix) {
+            cached.reset();
+            cached = prefix ? std::make_unique<UserRegex>(source, flags) : std::make_unique<UserRegex>(source, flags, L"(?:", L")$");
             cachedSource = source;
             cachedFlags = flags;
+            cachedPrefix = prefix;
         }
-        const std::wregex& expression = *cached;
+        const UserRegex& expression = *cached;
         const std::wstring value(line);
         std::wsmatch match;
-        if (prefix) {
-            if (!std::regex_search(value.cbegin(), value.cend(), match, expression, std::regex_constants::match_continuous)) return true;
-        } else {
-            if (!std::regex_search(value.cbegin(), value.cend(), match, expression)) return true;
-        }
-        result = {true, static_cast<size_t>(match.position()), static_cast<size_t>(match.length())};
+        if (!expression.Search(value, match, prefix ? std::regex_constants::match_continuous : std::regex_constants::match_default)) return true;
+        result = {true, static_cast<size_t>(match[0].first - value.cbegin()), static_cast<size_t>(match.length())};
         return true;
     } catch (const std::regex_error& ex) {
-        error = L"正则表达式无效（错误代码 " + std::to_wstring(static_cast<int>(ex.code())) + L"）。";
+        error = L"正则表达式无效：" + RegexErrorText(ex) + L"。";
         return false;
     }
 }
@@ -395,12 +394,10 @@ bool PrefixSuffixApplyLine(const PrefixSuffixRule& rule, std::wstring& line, boo
         try {
             const auto flags = std::regex_constants::ECMAScript |
                 (rule.matchCase ? std::regex_constants::syntax_option_type{} : std::regex_constants::icase);
-            const std::wregex expression(std::wstring(pattern), flags);
-            const std::wstring segment = line.substr(start, length);
-            return std::regex_replace(segment, expression, rule.replacement,
-                std::regex_constants::format_default | std::regex_constants::format_first_only);
+            const UserRegex expression(std::wstring(pattern), flags);
+            return expression.ReplaceMatched(line.substr(start, length), rule.replacement);
         } catch (const std::regex_error& ex) {
-            error = L"正则表达式无效（错误代码 " + std::to_wstring(static_cast<int>(ex.code())) + L"）。";
+            error = L"正则表达式无效：" + RegexErrorText(ex) + L"。";
             return {};
         }
     };
@@ -951,14 +948,14 @@ BatchDeleteResult TransformBatchDelete(const std::wstring& text, const BatchDele
     const int total = static_cast<int>(lines.size());
     result.totalLines = total;
     const int n = std::max(0, rule.n), m = std::max(0, rule.m);
-    std::unique_ptr<std::wregex> pattern;
+    std::unique_ptr<UserRegex> pattern;
     if (BatchDeleteUsesKeyword(rule.mode)) {
         if (rule.keyword.empty()) { error = L"填写关键词"; return {}; }
         if (rule.regex) {
             try {
-                pattern = std::make_unique<std::wregex>(rule.keyword, std::regex::ECMAScript | (rule.matchCase ? std::regex::flag_type{} : std::regex::icase));
-            } catch (const std::regex_error&) {
-                error = L"正则表达式无效";
+                pattern = std::make_unique<UserRegex>(rule.keyword, std::regex::ECMAScript | (rule.matchCase ? std::regex::flag_type{} : std::regex::icase));
+            } catch (const std::regex_error& ex) {
+                error = L"正则表达式无效：" + RegexErrorText(ex);
                 return {};
             }
         }
@@ -967,8 +964,8 @@ BatchDeleteResult TransformBatchDelete(const std::wstring& text, const BatchDele
     const auto find = [&](const std::wstring& line, size_t& start, size_t& length) {
         if (pattern) {
             std::wsmatch match;
-            if (!std::regex_search(line, match, *pattern)) return false;
-            start = static_cast<size_t>(match.position());
+            if (!pattern->Search(line, match)) return false;
+            start = static_cast<size_t>(match[0].first - line.cbegin());
             length = static_cast<size_t>(match.length());
             return true;
         }

@@ -457,15 +457,13 @@ bool RunRegexTest(const std::wstring& input, const std::wstring& pattern, const 
     std::wstring& output, std::wstring& status) {
     if (pattern.empty()) { output.clear(); status = L"在上方输入正则表达式，下方输入测试文本"; return true; }
     try {
-        const std::wregex expression(pattern, ignoreCase ? std::regex::ECMAScript | std::regex::icase : std::regex::ECMAScript);
+        const UserRegex expression(pattern, ignoreCase ? std::regex::ECMAScript | std::regex::icase : std::regex::ECMAScript);
         const std::wstring text = input.size() > (1u << 20) ? input.substr(0, 1u << 20) : input;
         size_t count = 0;
         std::wstring list;
-        for (auto it = std::wsregex_iterator(text.begin(), text.end(), expression); it != std::wsregex_iterator(); ++it) {
-            const std::wsmatch& match = *it;
+        expression.ForEach(text, [&](const std::wsmatch& match, size_t position) {
             ++count;
             if (count <= 500) {
-                const size_t position = static_cast<size_t>(match.position(0));
                 const size_t line = 1 + static_cast<size_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(position), L'\n'));
                 const size_t lineStart = text.rfind(L'\n', position == 0 ? 0 : position - 1);
                 const size_t column = position - (lineStart == std::wstring::npos || position == 0 ? 0 : lineStart + 1) + 1;
@@ -474,14 +472,14 @@ bool RunRegexTest(const std::wstring& input, const std::wstring& pattern, const 
                     list += L"      $" + std::to_wstring(g) + L" = " + (match[g].matched ? match.str(g) : L"（未匹配）") + L"\r\n";
                 }
             }
-            if (match.length(0) == 0 && count > 100000) break;
-        }
+            return !(match.length(0) == 0 && count > 100000);
+        });
         output = L"共 " + std::to_wstring(count) + L" 处匹配" + (count > 500 ? L"（只列出前 500 处）" : L"") + L"\r\n\r\n" + list;
-        if (!replacement.empty()) output += L"\r\n// 替换结果\r\n" + ToCrLf(std::regex_replace(text, expression, replacement));
+        if (!replacement.empty()) output += L"\r\n// 替换结果\r\n" + ToCrLf(expression.Replace(text, replacement));
         status = count ? L"" : L"没有匹配";
         return true;
-    } catch (const std::regex_error&) {
-        status = L"正则表达式有语法错误";
+    } catch (const std::regex_error& error) {
+        status = L"正则表达式有误：" + RegexErrorText(error);
         output.clear();
         return false;
     }

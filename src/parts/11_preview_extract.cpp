@@ -389,22 +389,23 @@ void ExtractData(int command) {
     // `group` picks the capture that holds the value when the pattern also
     // has to consume a guard character before it.
     std::wstring regexError;
-    const auto collect = [&](const std::wstring& pattern, bool unique, int group = 0, bool caseSensitive = false) {
+    const auto collect = [&](const std::wstring& pattern, bool unique, int group = 0, bool caseSensitive = false, bool exact = false) {
         std::unordered_map<std::wstring, bool> seen;
         try {
             auto flags = std::regex_constants::ECMAScript;
             if (!caseSensitive) flags |= std::regex_constants::icase;
-            const std::wregex expression(pattern, flags);
-            for (std::wsregex_iterator it(text.begin(), text.end(), expression), end; it != end; ++it) {
-                const size_t selectedGroup = group < static_cast<int>(it->size()) ? static_cast<size_t>(group) : 0;
-                std::wstring value = it->str(selectedGroup);
+            const UserRegex expression(pattern, flags);
+            expression.ForEach(text, [&](const std::wsmatch& match, size_t) {
+                const size_t selectedGroup = group < static_cast<int>(match.size()) ? static_cast<size_t>(group) : 0;
+                std::wstring value = match.str(selectedGroup);
                 // Trailing sentence punctuation is rarely part of a link.
-                while (!value.empty() && std::wstring(L".,;:!?)]}'\"").find(value.back()) != std::wstring::npos) value.pop_back();
-                if (value.empty() || (unique && !seen.emplace(value, true).second)) continue;
+                if (!exact) while (!value.empty() && std::wstring(L".,;:!?)]}'\"").find(value.back()) != std::wstring::npos) value.pop_back();
+                if (value.empty() || (unique && !seen.emplace(value, true).second)) return true;
                 results.push_back(value);
-            }
+                return true;
+            });
         } catch (const std::exception& error) {
-            regexError = Utf8ToWide(error.what());
+            regexError = RegexErrorText(error);
         }
     };
 
@@ -450,7 +451,8 @@ void ExtractData(int command) {
         break;
     case kIdExtractCustomRegex:
         what = L"自定义正则匹配";
-        collect(g_extractCustomRegex, g_extractUnique, 0, g_extractCaseSensitive);
+        // The first capture group when there is one, else the whole match.
+        collect(g_extractCustomRegex, g_extractUnique, 1, g_extractCaseSensitive, true);
         break;
     case kIdExtractKeywordLines: {
         what = L"行";
@@ -1004,12 +1006,12 @@ void RunTextTool(int command) {
         try {
             auto flags = std::regex_constants::ECMAScript | std::regex_constants::multiline;
             if (!g_regexMatchCase) flags |= std::regex_constants::icase;
-            const std::wregex expression(g_regexFind, flags);
-            count = static_cast<int>(std::distance(std::wsregex_iterator(source.begin(), source.end(), expression), std::wsregex_iterator()));
-            result = std::regex_replace(source, expression, replacement);
-        } catch (const std::regex_error& error) {
-            const std::string reason = error.what();
-            MessageBoxW(g_app.window, (L"正则表达式有误：\n" + Utf8ToWide(reason)).c_str(), kWindowTitle, MB_ICONWARNING);
+            const UserRegex expression(g_regexFind, flags);
+            size_t replaced = 0;
+            result = expression.Replace(source, replacement, false, &replaced);
+            count = static_cast<int>(replaced);
+        } catch (const std::exception& error) {
+            MessageBoxW(g_app.window, (L"正则表达式有误：\n" + RegexErrorText(error)).c_str(), kWindowTitle, MB_ICONWARNING);
             return;
         }
         std::replace(result.begin(), result.end(), L'\n', L'\r');

@@ -101,9 +101,9 @@ public:
             try {
                 auto flags = std::regex_constants::ECMAScript | std::regex_constants::multiline;
                 if (!options.matchCase) flags |= std::regex_constants::icase;
-                regex_ = std::make_shared<std::wregex>(options.query, flags);
+                regex_ = std::make_shared<UserRegex>(options.query, flags);
             } catch (const std::regex_error& e) {
-                error = L"正则表达式有误：" + Utf8ToWide(e.what());
+                error = L"正则表达式有误：" + RegexErrorText(e);
                 return false;
             }
         } else if (options.mode == SearchMode::Plain) {
@@ -124,18 +124,18 @@ public:
     }
 
     const SearchOptions& options() const { return options_; }
-    const std::wregex* regex() const { return regex_.get(); }
+    const UserRegex* regex() const { return regex_.get(); }
 
-    // Non-overlapping matches as (offset, length), sorted.
-    void Find(const std::wstring& text, std::vector<std::pair<size_t, size_t>>& out) const {
+    // Non-overlapping matches as (offset, length), sorted. `context` false: the
+    // text is a match taken out of its file, so lookbehinds are not checked.
+    void Find(const std::wstring& text, std::vector<std::pair<size_t, size_t>>& out, bool context = true) const {
         out.clear();
         if (regex_) {
-            for (std::wsregex_iterator it(text.begin(), text.end(), *regex_), end; it != end; ++it) {
-                const size_t offset = static_cast<size_t>(it->position(0));
-                const size_t length = static_cast<size_t>(it->length(0));
-                if (length == 0 || !WordBoundaryOk(text, offset, length)) continue;
-                out.emplace_back(offset, length);
-            }
+            regex_->ForEach(text, [&](const std::wsmatch& match, size_t offset) {
+                const size_t length = static_cast<size_t>(match.length(0));
+                if (length > 0 && WordBoundaryOk(text, offset, length)) out.emplace_back(offset, length);
+                return true;
+            }, context);
             return;
         }
         const std::wstring lowered = options_.matchCase ? std::wstring() : LowerInvariant(text);
@@ -180,15 +180,15 @@ public:
         std::wstring result;
         size_t cursor = 0;
         if (regex_) {
-            for (std::wsregex_iterator it(text.begin(), text.end(), *regex_), end; it != end; ++it) {
-                const size_t offset = static_cast<size_t>(it->position(0));
-                const size_t length = static_cast<size_t>(it->length(0));
-                if (length == 0 || !WordBoundaryOk(text, offset, length)) continue;
+            regex_->ForEach(text, [&](const std::wsmatch& match, size_t offset) {
+                const size_t length = static_cast<size_t>(match.length(0));
+                if (length == 0 || !WordBoundaryOk(text, offset, length)) return true;
                 result.append(text, cursor, offset - cursor);
-                result += it->format(replacement_);
+                result += match.format(replacement_);
                 cursor = offset + length;
                 ++count;
-            }
+                return true;
+            });
         } else {
             std::vector<std::pair<size_t, size_t>> matches;
             Find(text, matches);
@@ -207,7 +207,7 @@ public:
     std::wstring ReplaceOne(const std::wstring& matched) const {
         if (!regex_) return replacement_;
         try {
-            return std::regex_replace(matched, *regex_, replacement_, std::regex_constants::format_first_only);
+            return regex_->ReplaceMatched(matched, replacement_);
         } catch (...) {
             return replacement_;
         }
@@ -223,7 +223,7 @@ private:
     }
 
     SearchOptions options_;
-    std::shared_ptr<std::wregex> regex_;
+    std::shared_ptr<UserRegex> regex_;
     std::vector<std::wstring> needles_;
     std::wstring replacement_;
 };

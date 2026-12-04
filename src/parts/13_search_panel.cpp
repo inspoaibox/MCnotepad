@@ -701,7 +701,7 @@ void ReplaceSelectedResultHere() {
     // around the match): only replace when the selection is still exactly a match.
     std::vector<std::pair<size_t, size_t>> check;
     try {
-        g_search.lastMatcher->Find(selected, check);
+        g_search.lastMatcher->Find(selected, check, false);
     } catch (const std::exception&) {
         check.clear();
     }
