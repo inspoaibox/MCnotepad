@@ -457,6 +457,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         case kIdFileCloseAll: CloseAllDocuments(); break;
         case kIdFileReopenClosed: ReopenClosedDocument(); break;
         case kIdFileExit: HandleMainWindowClose(true); break;
+        case kIdHelpRegex: ShowRegexHelp(window); break;
         case kIdHelpAbout: {
             const std::wstring about = L"MCnotepad " + VersionDescription() +
                 L"\n轻量、快速、可恢复的 Windows 文本编辑器。\n\n版本类型：" + EditionDescription() +
@@ -1114,6 +1115,29 @@ int RunSelfTests() {
         PrefixSuffixMatch found;
         std::wstring error;
         failures += expect(PrefixSuffixRegexSearch(L"name_v12", L"(?<=_v)\\d+", true, false, found, error) && found.found && found.start == 6 && found.length == 2);
+    }
+    // Built-in regex presets: each compiles and finds its example.
+    {
+        const wchar_t* samples[] = {
+            L"见 https://a.com/x?y=1 。", L"mail me@a-b.cn now", L"电话13812345678号", L"ip 192.168.1.20 ok",
+            L"于2024/1/5签", L"共 -3.5 元", L"abc汉字def", L"https://x.com/dp/B0ABCDEFGH/ref", L"/p?a=1&id=77&b",
+            L"say \"hi\" ok", L"[tag] x", L"<b>x</b>", L"line  \nnext",
+        };
+        const wchar_t* expected[] = {
+            L"https://a.com/x?y=1", L"me@a-b.cn", L"13812345678", L"192.168.1.20", L"2024/1/5", L"-3.5", L"汉字",
+            L"B0ABCDEFGH", L"77", L"\"hi\"", L"[tag]", L"<b>", L"  ",
+        };
+        failures += expect(std::size(kRegexPresets) == std::size(samples) && std::size(samples) == std::size(expected));
+        for (size_t i = 0; i < std::size(kRegexPresets) && i < std::size(samples); ++i) {
+            bool ok = false;
+            try {
+                const UserRegex regex(kRegexPresets[i].pattern, std::regex_constants::ECMAScript | std::regex_constants::multiline);
+                std::wsmatch match;
+                const std::wstring sample = samples[i];
+                ok = regex.Search(sample, match) && match.str(0) == expected[i];
+            } catch (const std::exception&) {}
+            failures += expect(ok);
+        }
     }
     // Autocomplete and snippets (04a_completion.cpp).
     {

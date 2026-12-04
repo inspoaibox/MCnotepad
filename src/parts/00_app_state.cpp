@@ -177,6 +177,7 @@ constexpr int kIdFileOpenFolder = 1265;
 constexpr int kIdViewFileTree = 1266;
 constexpr int kIdFileCloseFolder = 1267;
 constexpr int kIdSplitWithNext = 1268;
+constexpr int kIdHelpRegex = 1269;
 constexpr int kIdSearchHistoryFirst = 3101;  // ..3120
 // Text tools (Tools menu and editor right-click menu).
 enum TextToolId : int {
@@ -684,6 +685,7 @@ std::wstring ShortcutLabelForCommand(int command) {
     case kIdFileRename: return L"文件：重命名标签";
     case kIdFileExit: return L"文件：退出";
     case kIdHelpAbout: return L"帮助：关于 MCnotepad";
+    case kIdHelpRegex: return L"帮助：正则表达式速查";
     case kIdTabNext: return L"标签：下一个标签";
     case kIdTabPrevious: return L"标签：上一个标签";
     case kIdTabTogglePinned: return L"标签：固定/取消固定当前标签";
@@ -826,7 +828,7 @@ void InitializeShortcutBindings() {
     add(kIdSearchFileNames); add(kIdSearchRegex); add(kIdToggleSearchPanel, L"Ctrl+Shift+J");
     add(kIdExportSearchResults, L"Ctrl+Alt+E"); add(kIdClearSearchResults); add(kIdSearchErrorLog);
     add(kIdUndoReplaceInFiles, L"Ctrl+Alt+Z"); add(kIdCopySearchResults); add(kIdBookmarkSearchResult);
-    add(kIdHelpAbout);
+    add(kIdHelpAbout); add(kIdHelpRegex);
     add(kIdViewToggleBookmark, L"Ctrl+F2"); add(kIdViewNextBookmark, L"F4"); add(kIdViewPreviousBookmark, L"Shift+F4");
     add(kIdViewClearBookmarks); add(kIdViewWhitespace, L"Ctrl+Alt+Space"); add(kIdViewIndentGuides, L"Ctrl+Alt+I");
     add(kIdViewFoldCurrent, L"F7"); add(kIdViewUnfoldAll, L"Shift+F7");
@@ -867,8 +869,9 @@ std::string WideToUtf8(std::wstring_view value);
 std::wstring Utf8ToWide(std::string_view value);
 bool PromptForText(const wchar_t* title, const std::vector<std::wstring>& labels,
     std::vector<std::wstring>& values,
-    std::vector<std::pair<std::wstring, bool>>* checks,
-    std::vector<PromptChoice>* choices);
+    std::vector<std::pair<std::wstring, bool>>* checks = nullptr,
+    std::vector<PromptChoice>* choices = nullptr, int regexField = -1);
+void ShowRegexHelp(HWND owner);
 
 // All layout constants are in 96-DPI pixels; scale them for the window's
 // current monitor (the process is per-monitor DPI aware).

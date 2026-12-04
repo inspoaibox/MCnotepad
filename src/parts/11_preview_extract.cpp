@@ -344,8 +344,8 @@ void ExtractData(int command) {
     std::vector<std::pair<std::wstring, bool>> checks;
     std::vector<PromptChoice> choices{{L"结果输出到：", {L"替换当前内容", L"生成到新标签", L"插入当前文档下方（保留原文）"}, g_extractOutputMode}};
     std::vector<std::wstring> values;
-    const auto finishPrompt = [&](const wchar_t* title, const std::vector<std::wstring>& labels) {
-        if (!PromptForText(title, labels, values, &checks, &choices)) return false;
+    const auto finishPrompt = [&](const wchar_t* title, const std::vector<std::wstring>& labels, int regexField = -1) {
+        if (!PromptForText(title, labels, values, &checks, &choices, regexField)) return false;
         g_extractOutputMode = std::clamp(choices[0].selected, 0, 2);
         return true;
     };
@@ -368,7 +368,7 @@ void ExtractData(int command) {
     } else if (command == kIdExtractCustomRegex) {
         values = {g_extractCustomRegex};
         checks = {{L"区分大小写", g_extractCaseSensitive}, {L"去除重复结果", g_extractUnique}};
-        if (!finishPrompt(L"自定义正则提取", {L"正则表达式（提取第一个捕获组；没有捕获组则提取完整匹配）："})) return;
+        if (!finishPrompt(L"自定义正则提取", {L"正则表达式（有捕获组时提取第 1 组，否则提取整个匹配）："}, 0)) return;
         g_extractCustomRegex = values[0];
         g_extractCaseSensitive = checks[0].second;
         g_extractUnique = checks[1].second;
@@ -392,7 +392,8 @@ void ExtractData(int command) {
     const auto collect = [&](const std::wstring& pattern, bool unique, int group = 0, bool caseSensitive = false, bool exact = false) {
         std::unordered_map<std::wstring, bool> seen;
         try {
-            auto flags = std::regex_constants::ECMAScript;
+            // ^ and $ are line starts and ends, as in the other regex tools.
+            auto flags = std::regex_constants::ECMAScript | std::regex_constants::multiline;
             if (!caseSensitive) flags |= std::regex_constants::icase;
             const UserRegex expression(pattern, flags);
             expression.ForEach(text, [&](const std::wsmatch& match, size_t) {
@@ -658,7 +659,7 @@ void RunTextTool(int command) {
         values = {g_regexFind, g_regexReplace};
         std::vector<std::pair<std::wstring, bool>> checks{{L"区分大小写", g_regexMatchCase}};
         if (!PromptForText(L"正则表达式替换",
-                {L"查找（正则表达式，如 (\\d+)-(\\d+)）：", L"替换为（$1、$2 引用分组；\\n 表示换行）："}, values, &checks)) {
+                {L"查找（正则表达式，如 (\\d+)-(\\d+)）：", L"替换为（$1、$2 引用分组；\\n 表示换行）："}, values, &checks, nullptr, 0)) {
             return;
         }
         g_regexFind = values[0];

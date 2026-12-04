@@ -10,7 +10,181 @@ struct PromptChoice {
     int selected = 0;
 };
 
+// ---- Common regular expressions and a short regex guide ------------------------
+
+// Groups are non-capturing unless the group is the value: custom extraction
+// takes the first capture group.
+struct RegexPreset { const wchar_t* name; const wchar_t* pattern; };
+const RegexPreset kRegexPresets[] = {
+    {L"网址链接", LR"(https?://[^\s"'<>]+)"},
+    {L"邮箱地址", LR"([\w.%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})"},
+    {L"手机号（中国大陆）", LR"((?<!\d)1[3-9]\d{9}(?!\d))"},
+    {L"IPv4 地址", LR"(\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b)"},
+    {L"日期（2024-01-05、2024/1/5）", LR"(\d{4}[-/.](?:0?[1-9]|1[0-2])[-/.](?:0?[1-9]|[12]\d|3[01]))"},
+    {L"数字（含负数、小数）", LR"(-?\d+(?:\.\d+)?)"},
+    {L"连续的汉字", LR"([\u4e00-\u9fa5]+)"},
+    {L"dp/ 后面的编号（亚马逊 ASIN）", LR"((?<=dp/)[A-Z0-9]{10})"},
+    {L"网址参数 id= 的值（id 可改成别的名字）", LR"((?<=[?&]id=)[^&#\s]+)"},
+    {L"双引号里的内容（第 1 组）", LR"re("([^"\r\n]*)")re"},
+    {L"方括号里的内容（第 1 组）", LR"(\[([^\]\r\n]*)\])"},
+    {L"HTML 标签", LR"(<[^>]+>)"},
+    {L"行尾空格（替换为空即可删除）", LR"([ \t]+$)"},
+};
+
+const wchar_t kRegexHelpText[] =
+    L"正则表达式速查\r\n"
+    L"\r\n"
+    L"【字符】\r\n"
+    L"  .\t任意一个字符（不含换行）；要跨行用 [\\s\\S]\r\n"
+    L"  \\d   \\D\t数字 / 非数字\r\n"
+    L"  \\w   \\W\t字母、数字、下划线 / 其他\r\n"
+    L"  \\s   \\S\t空白（空格、制表符、换行） / 非空白\r\n"
+    L"  [abc]\ta、b、c 中的一个；[a-z0-9] 表示范围\r\n"
+    L"  [^abc]\t除 a、b、c 以外的一个字符\r\n"
+    L"  [\\u4e00-\\u9fa5]\t一个汉字\r\n"
+    L"\r\n"
+    L"【次数】写在字符或分组后面\r\n"
+    L"  *\t0 次或多次\r\n"
+    L"  +\t1 次或多次\r\n"
+    L"  ?\t0 次或 1 次（可有可无）\r\n"
+    L"  {3}\t正好 3 次\r\n"
+    L"  {2,5}   {2,}\t2 到 5 次 / 至少 2 次\r\n"
+    L"  *?   +?\t尽量少地匹配，如 <.+?> 只匹配一个标签\r\n"
+    L"\r\n"
+    L"【位置】不占字符\r\n"
+    L"  ^   $\t行首 / 行尾\r\n"
+    L"  \\b\t单词边界，如 \\bcat\\b 不匹配 category\r\n"
+    L"  (?=abc)\t后面紧跟 abc\r\n"
+    L"  (?!abc)\t后面不是 abc\r\n"
+    L"  (?<=abc)\t前面是 abc（只能写在表达式最前面）\r\n"
+    L"  (?<!abc)\t前面不是 abc（只能写在表达式最前面）\r\n"
+    L"\r\n"
+    L"【分组】\r\n"
+    L"  (abc)\t捕获分组：替换时用 $1、$2 引用，$& 表示整个匹配\r\n"
+    L"  (?:abc)\t只分组、不捕获\r\n"
+    L"  a|b\ta 或 b，如 \\.(?:jpg|png)\r\n"
+    L"\r\n"
+    L"【转义】\r\n"
+    L"  \\.  \\(  \\$\t. * + ? ( ) [ ] { } ^ $ | \\ 要匹配它本身时，前面加 \\\r\n"
+    L"\r\n"
+    L"【例子】\r\n"
+    L"dp/ 后面的编号\r\n"
+    L"  \t(?<=dp/)[^/?]+\r\n"
+    L"等号后面的值（id=123 取 123）\r\n"
+    L"  \t(?<=id=)[^&\\s]+\r\n"
+    L"双引号里的内容（提取时取第 1 组）\r\n"
+    L"  \t\"([^\"]*)\"\r\n"
+    L"不以 .tmp 结尾的行\r\n"
+    L"  \t^(?!.*\\.tmp$).+$\r\n"
+    L"日期 2024-01-05 改成 2024/01/05\r\n"
+    L"  查找\t(\\d{4})-(\\d{2})-(\\d{2})\r\n"
+    L"  替换为\t$1/$2/$3\r\n"
+    L"“姓名,电话”两列互换\r\n"
+    L"  查找\t^([^,]*),(.*)$\r\n"
+    L"  替换为\t$2,$1\r\n"
+    L"删除行尾空格\r\n"
+    L"  查找\t[ \\t]+$\r\n"
+    L"  替换为\t（留空）\r\n"
+    L"\r\n"
+    L"【在 MCnotepad 中】\r\n"
+    L"· 提取数据 → 自定义正则：有捕获组时只提取第 1 组，否则提取整个匹配\r\n"
+    L"· 替换内容里 \\n 表示换行，\\t 表示制表符\r\n"
+    L"· ^ 和 $ 匹配每一行的开头和结尾\r\n"
+    L"· 大小写由“区分大小写”选项控制\r\n"
+    L"· 不支持：命名分组 (?<名字>…)、内联选项 (?i)、原子分组 (?>…)、\\p{…}\r\n"
+    L"· 对话框里的“常用正则”可以直接填入现成的表达式\r\n";
+
+HWND g_regexHelp = nullptr;
+
+LRESULT CALLBACK RegexHelpProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    switch (message) {
+    case WM_CREATE: {
+        HWND text = CreateWindowExW(0, L"EDIT", kRegexHelpText,
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(1)), g_app.instance, nullptr);
+        SendMessageW(text, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.uiFont), TRUE);
+        SendMessageW(text, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(Scale(10), Scale(10)));
+        // Rows are "  code<TAB>description": one stop for the description column.
+        int stop = 76;  // dialog units
+        SendMessageW(text, EM_SETTABSTOPS, 1, reinterpret_cast<LPARAM>(&stop));
+        if (g_app.darkTheme) SetWindowTheme(text, L"DarkMode_Explorer", nullptr);
+        return 0;
+    }
+    case WM_SIZE:
+        MoveWindow(GetDlgItem(window, 1), 0, Scale(6), LOWORD(lParam), std::max(0, HIWORD(lParam) - Scale(6)), TRUE);
+        return 0;
+    case WM_ERASEBKGND: {
+        RECT client{};
+        GetClientRect(window, &client);
+        FillRect(reinterpret_cast<HDC>(wParam), &client, g_app.controlBrush);
+        return 1;
+    }
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLOREDIT: {
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        SetTextColor(dc, CurrentPalette().controlText);
+        SetBkColor(dc, CurrentPalette().controlBackground);
+        return reinterpret_cast<LRESULT>(g_app.controlBrush);
+    }
+    case WM_DESTROY:
+        if (g_regexHelp == window) g_regexHelp = nullptr;
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+// Esc closes the guide.
+LRESULT CALLBACK RegexHelpTextProc(HWND text, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    if (message == WM_KEYDOWN && wParam == VK_ESCAPE) { DestroyWindow(GetParent(text)); return 0; }
+    if (message == WM_GETDLGCODE) return DefSubclassProc(text, message, wParam, lParam) & ~DLGC_HASSETSEL;
+    return DefSubclassProc(text, message, wParam, lParam);
+}
+
+// A window of its own next to `owner`, so the pattern can be typed while reading.
+void ShowRegexHelp(HWND owner) {
+    if (g_regexHelp && IsWindow(g_regexHelp)) {
+        ShowWindow(g_regexHelp, SW_SHOWNORMAL);
+        SetForegroundWindow(g_regexHelp);
+        return;
+    }
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSW klass{};
+        klass.hInstance = g_app.instance;
+        klass.lpfnWndProc = Guarded<RegexHelpProc>;
+        klass.lpszClassName = L"MCnotepadRegexHelp";
+        klass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        klass.hIcon = LoadIconW(g_app.instance, MAKEINTRESOURCEW(1));
+        registered = RegisterClassW(&klass) != 0;
+    }
+    RECT anchor{};
+    GetWindowRect(owner ? owner : g_app.window, &anchor);
+    const int width = Scale(560), height = Scale(640);
+    HMONITOR monitor = MonitorFromWindow(owner ? owner : g_app.window, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{sizeof(info)};
+    GetMonitorInfoW(monitor, &info);
+    // To the right of the dialog when there is room, else to its left.
+    int x = anchor.right + Scale(8);
+    if (x + width > info.rcWork.right) x = std::max<int>(info.rcWork.left, anchor.left - width - Scale(8));
+    const int y = std::clamp<int>(anchor.top, info.rcWork.top, std::max<int>(info.rcWork.top, info.rcWork.bottom - height));
+    g_regexHelp = CreateWindowExW(0, L"MCnotepadRegexHelp", L"正则表达式速查", WS_OVERLAPPEDWINDOW,
+        x, y, width, height, owner ? owner : g_app.window, nullptr, g_app.instance, nullptr);
+    if (!g_regexHelp) return;
+    ApplyWindowFrameTheme(g_regexHelp);
+    HWND text = GetDlgItem(g_regexHelp, 1);
+    SetWindowSubclass(text, RegexHelpTextProc, 1, 0);
+    ShowWindow(g_regexHelp, SW_SHOW);
+    SetFocus(text);
+    SendMessageW(text, EM_SETSEL, 0, 0);
+}
+
+constexpr int kPromptRegexPresets = 3001;
+constexpr int kPromptRegexHelp = 3002;
+
 struct PromptState {
+    int regexField = -1;  // the field that holds a regex: preset and help buttons
     std::vector<PromptChoice>* choices = nullptr;
     std::vector<HWND> combos;
     std::vector<std::wstring> labels;
@@ -64,6 +238,14 @@ LRESULT CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 y += 28;
             }
         }
+        if (state->regexField >= 0 && state->regexField < static_cast<int>(state->edits.size())) {
+            HWND presets = CreateWindowExW(0, L"BUTTON", L"常用正则 ▾", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                Scale(16), Scale(y + 4), Scale(82), Scale(28), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPromptRegexPresets)), g_app.instance, nullptr);
+            HWND help = CreateWindowExW(0, L"BUTTON", L"正则帮助", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                Scale(102), Scale(y + 4), Scale(74), Scale(28), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPromptRegexHelp)), g_app.instance, nullptr);
+            for (HWND control : {presets, help}) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.uiFont), TRUE);
+            ThemePushButtons({presets, help});
+        }
         HWND ok = CreateWindowExW(0, L"BUTTON", L"确定", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
             Scale(186), Scale(y + 4), Scale(82), Scale(28), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), g_app.instance, nullptr);
         HWND cancel = CreateWindowExW(0, L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
@@ -72,6 +254,25 @@ LRESULT CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         return 0;
     }
     case WM_COMMAND:
+        if (state && LOWORD(wParam) == kPromptRegexHelp) { ShowRegexHelp(window); return 0; }
+        if (state && LOWORD(wParam) == kPromptRegexPresets && state->regexField >= 0) {
+            HMENU menu = CreatePopupMenu();
+            int id = 1;
+            for (const RegexPreset& preset : kRegexPresets) {
+                AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(id++), (std::wstring(preset.name) + L"\t" + preset.pattern).c_str());
+            }
+            RECT button{};
+            GetWindowRect(reinterpret_cast<HWND>(lParam), &button);
+            const int chosen = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, button.left, button.bottom, window, nullptr);
+            DestroyMenu(menu);
+            if (chosen > 0) {
+                HWND field = state->edits[static_cast<size_t>(state->regexField)];
+                SetWindowTextW(field, kRegexPresets[chosen - 1].pattern);
+                SetFocus(field);
+                SendMessageW(field, EM_SETSEL, 0, -1);
+            }
+            return 0;
+        }
         if (state && (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL)) {
             if (LOWORD(wParam) == IDOK) {
                 for (size_t i = 0; i < state->edits.size(); ++i) (*state->values)[i] = GetWindowTextValue(state->edits[i]);
@@ -129,7 +330,7 @@ void ThemePushButtons(std::initializer_list<HWND> buttons) {
 }
 
 bool PromptForText(const wchar_t* title, const std::vector<std::wstring>& labels, std::vector<std::wstring>& values,
-    std::vector<std::pair<std::wstring, bool>>* checks = nullptr, std::vector<PromptChoice>* choices = nullptr) {
+    std::vector<std::pair<std::wstring, bool>>* checks, std::vector<PromptChoice>* choices, int regexField) {
     static bool registered = false;
     if (!registered) {
         WNDCLASSW klass{};
@@ -145,6 +346,7 @@ bool PromptForText(const wchar_t* title, const std::vector<std::wstring>& labels
     state.values = &values;
     state.checks = checks;
     state.choices = choices;
+    state.regexField = regexField;
     RECT owner{};
     GetWindowRect(g_app.window, &owner);
     const int checkHeight = checks ? 28 * static_cast<int>(checks->size()) : 0;
