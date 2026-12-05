@@ -457,6 +457,8 @@ void ExtractData(int command) {
     ToolRange(document->editor, false, range, text, wholeDocument);
     std::vector<std::wstring> results;
     std::wstring what;
+    std::wstring detail;  // why fewer results than lines, shown after the count
+    std::wstring markerReport;  // marker extraction: lines that gave nothing, in a message box
 
     // `group` picks the capture that holds the value when the pattern also
     // has to consume a guard character before it.
@@ -532,10 +534,31 @@ void ExtractData(int command) {
         const int from = g_markerFrom.empty() ? 0 : std::stoi(g_markerFrom);
         const int to = g_markerTo.empty() ? 0 : std::stoi(g_markerTo);
         std::unordered_set<std::wstring> seen;
-        for (const std::wstring& line : SplitLines(text)) {
-            for (std::wstring& value : ExtractNextToMarker(line, g_markerText, g_markerBefore, from, to, g_markerMatchCase, g_markerStop)) {
-                if (g_extractUnique && !seen.insert(value).second) continue;
+        size_t lines = 0, empty = 0, duplicates = 0;
+        std::wstring emptyLines;  // line numbers of the first lines that gave nothing
+        const std::vector<std::wstring> all = SplitLines(text);
+        for (size_t index = 0; index < all.size(); ++index) {
+            const std::wstring& line = all[index];
+            if (TrimCopy(line).empty()) continue;
+            ++lines;
+            std::vector<std::wstring> found = ExtractNextToMarker(line, g_markerText, g_markerBefore, from, to, g_markerMatchCase, g_markerStop);
+            if (found.empty() && ++empty <= 10) emptyLines += (emptyLines.empty() ? L"" : L"、") + std::to_wstring(index + 1);
+            for (std::wstring& value : found) {
+                if (g_extractUnique && !seen.insert(value).second) { ++duplicates; continue; }
                 results.push_back(std::move(value));
+            }
+        }
+        detail = L"（共 " + std::to_wstring(lines) + L" 行";
+        if (empty) detail += L"，" + std::to_wstring(empty) + L" 行没有提取到";
+        if (duplicates) detail += L"，去掉重复 " + std::to_wstring(duplicates) + L" 个";
+        detail += L"）";
+        // Lines that gave nothing are easy to miss in a long list: say which.
+        if (empty) {
+            markerReport = L"共 " + std::to_wstring(lines) + L" 行，提取到 " + std::to_wstring(results.size()) + L" 个。\n\n"
+                L"· " + std::to_wstring(empty) + L" 行没有提取到内容：这些行里没有“" + g_markerText + L"”，或标记后面的字符不够所填的位数。\n"
+                L"  " + (wholeDocument ? L"行号：" : L"选中内容中的第 ") + emptyLines + (empty > 10 ? L" 等" : L"") + (wholeDocument ? L"" : L" 行") + L"\n";
+            if (duplicates) {
+                markerReport += L"· 去掉了 " + std::to_wstring(duplicates) + L" 个重复结果（取消勾选“去除重复结果”可保留）。\n";
             }
         }
         break;
@@ -595,14 +618,16 @@ void ExtractData(int command) {
         return;
     }
     if (results.empty()) {
-        ShowNotice(L"没有找到" + what + (wholeDocument ? L"（全文）" : L"（选中内容）"));
+        ShowNotice(L"没有找到" + what + (wholeDocument ? L"（全文）" : L"（选中内容）") + detail);
+        if (!markerReport.empty()) MessageBoxW(g_app.window, markerReport.c_str(), L"提取结果说明", MB_ICONINFORMATION);
         return;
     }
     const std::wstring title = command == kIdExtractKeywordLines ? L"关键词行"
         : command == kIdExtractFields ? L"指定列" : what;
     ApplyToolResult(*document, range, JoinLines(results, L"\r\n"), g_extractOutputMode,
         L"提取 - " + title,
-        L"已提取 " + std::to_wstring(results.size()) + L" 个" + (what == L"行" ? L"行" : what));
+        L"已提取 " + std::to_wstring(results.size()) + L" 个" + (what == L"行" ? L"行" : what) + detail);
+    if (!markerReport.empty()) MessageBoxW(g_app.window, markerReport.c_str(), L"提取结果说明", MB_ICONINFORMATION);
 }
 
 const wchar_t* OutputModeName(int mode) {
