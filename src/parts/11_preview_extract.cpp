@@ -334,6 +334,57 @@ bool g_keywordMatchCase = false;
 std::wstring g_extractCustomRegex = LR"((?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}))";
 bool g_extractCaseSensitive = false;
 bool g_extractUnique = true;
+std::wstring g_markerText = L"/dp/";
+std::wstring g_markerFrom, g_markerTo;
+bool g_markerBefore = false, g_markerMatchCase = false, g_markerStop = true;
+
+// Where the text next to a marker ends when "stop at separators" is on.
+bool IsMarkerSeparator(wchar_t c) {
+    return iswspace(c) || c == 0x3000 || std::wstring_view(L"/\\?#&\"'<>,;|()[]{}，。；、！？“”‘’（）【】《》").find(c) != std::wstring_view::npos;
+}
+
+// For every occurrence of `marker` in `line`: characters `from`..`to` of the
+// text after it (or before it, counted leftwards from the marker; the result
+// keeps the original order). 1-based; 0 leaves that end open. The text runs to
+// the next marker (the previous one, before), the line's end, or a separator.
+std::vector<std::wstring> ExtractNextToMarker(const std::wstring& line, const std::wstring& marker, bool before,
+    int from, int to, bool matchCase, bool stopAtSeparator) {
+    std::vector<std::wstring> out;
+    if (marker.empty() || line.size() < marker.size()) return out;
+    const std::wstring haystack = matchCase ? line : MapCase(line, LCMAP_LOWERCASE);
+    const std::wstring needle = matchCase ? marker : MapCase(marker, LCMAP_LOWERCASE);
+    std::vector<size_t> hits;
+    for (size_t at = haystack.find(needle); at != std::wstring::npos; at = haystack.find(needle, at + needle.size())) hits.push_back(at);
+    if (from > 0 && to > 0 && from > to) std::swap(from, to);
+    for (size_t i = 0; i < hits.size(); ++i) {
+        size_t start = 0, end = 0;
+        if (before) {
+            end = hits[i];
+            start = i > 0 ? hits[i - 1] + needle.size() : 0;
+            if (stopAtSeparator) {
+                size_t k = end;
+                while (k > start && !IsMarkerSeparator(line[k - 1])) --k;
+                start = k;
+            }
+        } else {
+            start = hits[i] + needle.size();
+            end = i + 1 < hits.size() ? hits[i + 1] : line.size();
+            if (stopAtSeparator) {
+                size_t k = start;
+                while (k < end && !IsMarkerSeparator(line[k])) ++k;
+                end = k;
+            }
+        }
+        const int length = static_cast<int>(end - start);
+        const int first = from > 0 ? from : 1;
+        const int last = std::min(to > 0 ? to : length, length);
+        if (length <= 0 || first > last) continue;
+        const size_t count = static_cast<size_t>(last - first + 1);
+        const size_t offset = before ? end - static_cast<size_t>(last) : start + static_cast<size_t>(first - 1);
+        out.push_back(line.substr(offset, count));
+    }
+    return out;
+}
 int g_extractOutputMode = 2;  // insert below by default; new tab is optional
 
 // Extracts matches from the selection (or the whole document). The destination
@@ -346,7 +397,7 @@ void ExtractData(int command) {
     std::vector<std::wstring> values;
     const auto finishPrompt = [&](const wchar_t* title, const std::vector<std::wstring>& labels, int regexField = -1) {
         if (!PromptForText(title, labels, values, &checks, &choices, regexField)) return false;
-        g_extractOutputMode = std::clamp(choices[0].selected, 0, 2);
+        g_extractOutputMode = std::clamp(choices.back().selected, 0, 2);
         return true;
     };
     if (command == kIdExtractKeywordLines) {
@@ -365,6 +416,27 @@ void ExtractData(int command) {
         g_fieldColumns = values[1];
         g_extractUnique = checks[0].second;
         if (values[0].empty()) return;
+    } else if (command == kIdExtractMarker) {
+        values = {g_markerText, g_markerFrom, g_markerTo};
+        choices.insert(choices.begin(), PromptChoice{L"提取：", {L"标记后面的字符", L"标记前面的字符（从标记往左数第 1 位）"}, g_markerBefore ? 1 : 0});
+        checks = {{L"区分大小写", g_markerMatchCase},
+            {L"遇到分隔符停止（空格 / \\ ? # && 引号 括号 逗号 分号等）", g_markerStop}, {L"去除重复结果", g_extractUnique}};
+        if (!finishPrompt(L"提取标记前 / 后的指定字符",
+                {L"标记文字（普通文字，如 /dp/）：", L"从第几位（留空表示从第 1 位）：", L"到第几位（留空表示到末尾）："})) return;
+        g_markerText = values[0];
+        g_markerFrom = TrimCopy(values[1]);
+        g_markerTo = TrimCopy(values[2]);
+        g_markerBefore = choices[0].selected == 1;
+        g_markerMatchCase = checks[0].second;
+        g_markerStop = checks[1].second;
+        g_extractUnique = checks[2].second;
+        if (g_markerText.empty()) { ShowNotice(L"请填写标记文字"); return; }
+        for (const std::wstring* number : {&g_markerFrom, &g_markerTo}) {
+            if (!number->empty() && (number->size() > 7 || number->find_first_not_of(L"0123456789") != std::wstring::npos || std::stoi(*number) == 0)) {
+                MessageBoxW(g_app.window, L"位数请填写正整数（从 1 开始），或留空。", kWindowTitle, MB_ICONWARNING);
+                return;
+            }
+        }
     } else if (command == kIdExtractCustomRegex) {
         values = {g_extractCustomRegex};
         checks = {{L"区分大小写", g_extractCaseSensitive}, {L"去除重复结果", g_extractUnique}};
@@ -455,6 +527,19 @@ void ExtractData(int command) {
         // The first capture group when there is one, else the whole match.
         collect(g_extractCustomRegex, g_extractUnique, 1, g_extractCaseSensitive, true);
         break;
+    case kIdExtractMarker: {
+        what = g_markerBefore ? L"标记前面的内容" : L"标记后面的内容";
+        const int from = g_markerFrom.empty() ? 0 : std::stoi(g_markerFrom);
+        const int to = g_markerTo.empty() ? 0 : std::stoi(g_markerTo);
+        std::unordered_set<std::wstring> seen;
+        for (const std::wstring& line : SplitLines(text)) {
+            for (std::wstring& value : ExtractNextToMarker(line, g_markerText, g_markerBefore, from, to, g_markerMatchCase, g_markerStop)) {
+                if (g_extractUnique && !seen.insert(value).second) continue;
+                results.push_back(std::move(value));
+            }
+        }
+        break;
+    }
     case kIdExtractKeywordLines: {
         what = L"行";
         std::vector<std::wstring> keywords;

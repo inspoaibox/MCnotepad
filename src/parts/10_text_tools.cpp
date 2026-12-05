@@ -239,7 +239,8 @@ bool IsExtractionCommand(int command) {
     return command == kIdExtractEmails || command == kIdExtractUrls || command == kIdExtractIps ||
         command == kIdExtractNumbers || command == kIdExtractKeywordLines || command == kIdExtractFields ||
         command == kIdExtractDates || command == kIdExtractPhones || command == kIdExtractUuid ||
-        command == kIdExtractHexColors || command == kIdExtractQuoted || command == kIdExtractCustomRegex;
+        command == kIdExtractHexColors || command == kIdExtractQuoted || command == kIdExtractCustomRegex ||
+        command == kIdExtractMarker;
 }
 
 bool IsTextToolCommand(int command) {
@@ -1109,6 +1110,7 @@ void AppendTextToolMenus(HMENU menu) {
     AppendMenuW(extract, MF_STRING, kIdExtractKeywordLines, L"包含关键词的行...");
     AppendMenuW(extract, MF_STRING, kIdExtractFields, L"指定列（字段）...");
     AppendMenuW(extract, MF_STRING, kIdExtractCustomRegex, L"自定义正则规则...");
+    AppendMenuW(extract, MF_STRING, kIdExtractMarker, L"标记前 / 后的指定字符...");
 
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(lines), L"行处理");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(blanks), L"空格、符号与大小写");

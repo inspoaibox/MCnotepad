@@ -211,6 +211,7 @@ constexpr int kIdExtractUuid = 2203;
 constexpr int kIdExtractHexColors = 2204;
 constexpr int kIdExtractQuoted = 2205;
 constexpr int kIdExtractCustomRegex = 2206;
+constexpr int kIdExtractMarker = 2207;
 constexpr int kIdNewTabButton = 1301;
 constexpr int kIdToolbarNew = 1401;
 constexpr int kIdToolbarOpen = 1402;
@@ -671,6 +672,7 @@ std::wstring ShortcutLabelForCommand(int command) {
     case kIdExtractHexColors: return L"文本：提取十六进制颜色";
     case kIdExtractQuoted: return L"文本：提取引号内容";
     case kIdExtractCustomRegex: return L"文本：提取自定义正则匹配";
+    case kIdExtractMarker: return L"文本：提取标记前 / 后的指定字符";
     default: break;
     }
     switch (command) {
@@ -851,7 +853,7 @@ void InitializeShortcutBindings() {
     for (int command = kIdLanguageFirst; command < kIdLanguageFirst + kLanguageCount; ++command) add(command);
     for (int command = kIdTextToolFirst; command <= kIdTextToolLast; ++command) add(command);
     add(kIdExtractDates); add(kIdExtractPhones); add(kIdExtractUuid);
-    add(kIdExtractHexColors); add(kIdExtractQuoted); add(kIdExtractCustomRegex);
+    add(kIdExtractHexColors); add(kIdExtractQuoted); add(kIdExtractCustomRegex); add(kIdExtractMarker);
     for (int command = kIdDataFirst; command <= kIdDataLast; ++command) add(command);
 }
 

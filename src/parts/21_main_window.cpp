@@ -1139,6 +1139,32 @@ int RunSelfTests() {
             failures += expect(ok);
         }
     }
+    // Extracting the characters next to a marker (11_preview_extract.cpp).
+    {
+        const auto joined = [](const std::vector<std::wstring>& parts) {
+            std::wstring out;
+            for (const std::wstring& part : parts) out += part + L"|";
+            return out;
+        };
+        const std::wstring url = L"https://www.amazon.com/dp/B0027MF964";
+        failures += expect(joined(ExtractNextToMarker(url, L"/dp/", false, 1, 10, false, true)) == L"B0027MF964|");
+        failures += expect(joined(ExtractNextToMarker(url, L"/dp/", false, 1, 5, false, true)) == L"B0027|");
+        failures += expect(joined(ExtractNextToMarker(url, L"/dp/", false, 3, 6, false, true)) == L"027M|");
+        failures += expect(joined(ExtractNextToMarker(url, L"/DP/", false, 0, 0, false, true)) == L"B0027MF964|");
+        failures += expect(ExtractNextToMarker(url, L"/DP/", false, 0, 0, true, true).empty());
+        failures += expect(joined(ExtractNextToMarker(url, L"/dp/", false, 8, 0, false, true)) == L"964|");
+        failures += expect(joined(ExtractNextToMarker(url, L"/dp/", false, 0, 20, false, true)) == L"B0027MF964|");
+        failures += expect(ExtractNextToMarker(url, L"/dp/", false, 11, 12, false, true).empty());
+        const std::wstring query = L"x.com/dp/B0ABC/ref=1?k=a /dp/B0XYZ";
+        failures += expect(joined(ExtractNextToMarker(query, L"/dp/", false, 0, 0, false, true)) == L"B0ABC|B0XYZ|");
+        failures += expect(joined(ExtractNextToMarker(query, L"/dp/", false, 0, 0, false, false)) == L"B0ABC/ref=1?k=a |B0XYZ|");
+        // Before: counted leftwards from the marker, original order kept.
+        failures += expect(joined(ExtractNextToMarker(L"img/photo2024.jpg", L".jpg", true, 0, 0, false, true)) == L"photo2024|");
+        failures += expect(joined(ExtractNextToMarker(L"img/photo2024.jpg", L".jpg", true, 1, 4, false, true)) == L"2024|");
+        failures += expect(joined(ExtractNextToMarker(L"img/photo2024.jpg", L".jpg", true, 5, 0, false, true)) == L"photo|");
+        failures += expect(joined(ExtractNextToMarker(L"img/photo2024.jpg", L".jpg", true, 0, 0, false, false)) == L"img/photo2024|");
+        failures += expect(joined(ExtractNextToMarker(L"a元 b12元", L"元", true, 0, 0, false, true)) == L"a|b12|");
+    }
     // Autocomplete and snippets (04a_completion.cpp).
     {
         const std::vector<Snippet> parsed = ParseSnippets(L"# comment\n=== for | js, py | 循环\nfor (${1:i}; ${1:i} < $2;) {\n\t$0\n}\n\n=== sig | * | \n-- $$1 ${1:me}\n=== empty | js |\n");
